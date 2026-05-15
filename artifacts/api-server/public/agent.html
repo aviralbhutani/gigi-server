@@ -42,19 +42,6 @@
     #status.connecting { border-color: #facc15; color: #facc15; }
     #status.error      { border-color: #f87171; color: #f87171; }
 
-    button {
-      padding: 12px 32px;
-      border-radius: 8px;
-      border: none;
-      font-size: 1rem;
-      cursor: pointer;
-      transition: opacity 0.2s;
-    }
-    button:hover { opacity: 0.85; }
-
-    #startBtn { background: #4ade80; color: #0f0f0f; font-weight: 600; }
-    #stopBtn  { background: #f87171; color: #0f0f0f; font-weight: 600; display: none; }
-
     #log {
       font-size: 0.8rem;
       color: #555;
@@ -66,11 +53,7 @@
 </head>
 <body>
   <h1>ElevenLabs Voice Agent</h1>
-  <div id="status">disconnected</div>
-  <div style="display:flex;gap:12px;">
-    <button id="startBtn">Start Conversation</button>
-    <button id="stopBtn">End Conversation</button>
-  </div>
+  <div id="status">connecting…</div>
   <div id="log"></div>
 
   <script type="module">
@@ -80,12 +63,8 @@
 
     import { Conversation } from "https://esm.sh/@11labs/client@latest";
 
-    const statusEl  = document.getElementById("status");
-    const startBtn  = document.getElementById("startBtn");
-    const stopBtn   = document.getElementById("stopBtn");
-    const logEl     = document.getElementById("log");
-
-    let conversation = null;
+    const statusEl = document.getElementById("status");
+    const logEl    = document.getElementById("log");
 
     function setStatus(text, cls) {
       statusEl.textContent = text;
@@ -97,7 +76,7 @@
       console.log(msg);
     }
 
-    startBtn.addEventListener("click", async () => {
+    async function start() {
       try {
         setStatus("requesting mic…", "connecting");
         log("Requesting microphone access…");
@@ -107,22 +86,17 @@
         setStatus("connecting…", "connecting");
         log("Connecting to ElevenLabs agent…");
 
-        conversation = await Conversation.startSession({
+        await Conversation.startSession({
           agentId: AGENT_ID,
 
           onConnect() {
             setStatus("listening", "listening");
             log("Connected — agent is listening.");
-            startBtn.style.display = "none";
-            stopBtn.style.display  = "inline-block";
           },
 
           onDisconnect() {
             setStatus("disconnected");
             log("Disconnected.");
-            startBtn.style.display = "inline-block";
-            stopBtn.style.display  = "none";
-            conversation = null;
           },
 
           onModeChange({ mode }) {
@@ -147,13 +121,9 @@
         log("Failed: " + (err?.message ?? String(err)));
         console.error(err);
       }
-    });
+    }
 
-    stopBtn.addEventListener("click", async () => {
-      if (conversation) {
-        await conversation.endSession();
-      }
-    });
+    start();
   </script>
 </body>
 </html>
