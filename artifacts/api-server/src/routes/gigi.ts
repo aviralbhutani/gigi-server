@@ -3,22 +3,34 @@ import { Router, type IRouter, type Request, type Response } from "express";
 const router: IRouter = Router();
 const BASE = "https://welaunch.click";
 
-// ── Asset proxy (/wa/* → welaunch.click assets) ──────────────────────────────
-// Serves JS/CSS/fonts from our own domain so the browser treats them as
-// same-origin. This is required because <script type="module"> always uses
-// CORS, and welaunch.click sends no Access-Control-Allow-Origin headers.
+// ── In-memory asset cache ─────────────────────────────────────────────────────
+// Assets have content-hashed filenames so they never change — cache forever.
+type CachedAsset = { buf: Buffer; ct: string };
+const assetCache = new Map<string, CachedAsset>();
+
+async function fetchAsset(file: string): Promise<CachedAsset> {
+  const cached = assetCache.get(file);
+  if (cached) return cached;
+
+  const res = await fetch(`${BASE}/assets/${file}`);
+  if (!res.ok) throw new Error(`${res.status}`);
+
+  const ct  = res.headers.get("content-type") ?? "application/octet-stream";
+  const buf = Buffer.from(await res.arrayBuffer());
+  const entry: CachedAsset = { buf, ct };
+  assetCache.set(file, entry);
+  return entry;
+}
+
+// ── Asset proxy (/wa/:file) ───────────────────────────────────────────────────
 router.get("/wa/:file", async (req: Request, res: Response) => {
-  const url = `${BASE}/assets/${req.params.file}`;
   try {
-    const upstream = await fetch(url);
-    if (!upstream.ok) { res.status(404).end(); return; }
-    const ct = upstream.headers.get("content-type") ?? "application/octet-stream";
+    const { buf, ct } = await fetchAsset(req.params.file);
     res.setHeader("Content-Type", ct);
-    res.setHeader("Cache-Control", "public, max-age=86400");
-    const buf = await upstream.arrayBuffer();
-    res.send(Buffer.from(buf));
+    res.setHeader("Cache-Control", "public, max-age=604800, immutable");
+    res.send(buf);
   } catch {
-    res.status(502).end();
+    res.status(404).end();
   }
 });
 
@@ -43,34 +55,57 @@ const AUTO_CLICK = `<script>
 })();
 </script>`;
 
+// Cached copy of the HTML skeleton (rarely changes)
+let cachedHtml: string | null = null;
+let htmlCachedAt = 0;
+const HTML_TTL_MS = 5 * 60 * 1000; // re-fetch HTML every 5 min
+
 function rewriteHtml(html: string): string {
-  // Rewrite /assets/FILENAME to /wa/FILENAME (same-origin asset proxy)
   return html
-    .replace(/["'](\/assets\/([^"'?]+))["']/g, (_m, _full, file) => `"/wa/${file}"`)
-    // Rewrite other absolute-root paths (favicon, fonts, etc.) to welaunch.click
+    .replace(/["'](\/assets\/([^"'?#\s]+))["']/g, (_m, _full, file) => `"/wa/${file}"`)
     .replace(/(src|href)="(\/(?!wa\/)[^"]+)"/g, `$1="${BASE}$2"`)
     .replace(/(src|href)='(\/(?!wa\/)[^']+)'/g, `$1='${BASE}$2'`)
-    // Remove crossorigin (irrelevant now that assets are same-origin)
     .replace(/\s+crossorigin(?:=["'][^"']*["'])?/gi, "")
-    // Inject router fix before the module script
     .replace(/(<script\b[^>]*type="module")/i, `${ROUTER_FIX}\n$1`)
-    // Inject auto-click at end of body
     .replace(/<\/body>/i, `${AUTO_CLICK}\n</body>`);
 }
 
-router.get("/gigi", async (req: Request, res: Response) => {
+// Pre-warm: fetch HTML + both main assets on startup so first bot load is instant
+async function warmCache() {
   try {
     const upstream = await fetch(`${BASE}/?agent=gigi-avi`, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      },
+      headers: { "User-Agent": "Mozilla/5.0 Chrome/120.0.0.0 Safari/537.36", "Accept": "text/html" },
     });
-    if (!upstream.ok) { res.status(502).send(`Upstream ${upstream.status}`); return; }
-    const html = rewriteHtml(await upstream.text());
+    if (!upstream.ok) return;
+    const raw = await upstream.text();
+    cachedHtml   = rewriteHtml(raw);
+    htmlCachedAt = Date.now();
+
+    // Extract asset filenames from the HTML and pre-cache them
+    const assetMatches = raw.matchAll(/\/assets\/([^"'?\s]+)/g);
+    await Promise.all([...new Set([...assetMatches].map(m => m[1]))].map(fetchAsset));
+  } catch { /* non-fatal */ }
+}
+warmCache();
+
+router.get("/gigi", async (req: Request, res: Response) => {
+  try {
+    const now = Date.now();
+    if (!cachedHtml || now - htmlCachedAt > HTML_TTL_MS) {
+      const upstream = await fetch(`${BASE}/?agent=gigi-avi`, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+          "Accept": "text/html,application/xhtml+xml",
+        },
+      });
+      if (!upstream.ok) { res.status(502).send(`Upstream ${upstream.status}`); return; }
+      cachedHtml  = rewriteHtml(await upstream.text());
+      htmlCachedAt = now;
+    }
+
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
-    res.send(html);
+    res.send(cachedHtml);
   } catch (err) {
     req.log.error({ err }, "gigi proxy failed");
     res.status(502).send("Failed to reach welaunch.click");
