@@ -5,6 +5,8 @@ import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import router from "./routes";
 import { webhookRouter } from "./routes/index";
+import launchRouter from "./routes/launch";
+import sessionRouter from "./routes/session";
 import { logger } from "./lib/logger";
 
 const __filename = fileURLToPath(import.meta.url);
