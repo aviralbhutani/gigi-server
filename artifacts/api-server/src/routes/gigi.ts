@@ -33,6 +33,7 @@ function rewriteHtml(html: string): string {
   return html
     .replace(/(src|href|action)="(\/[^"]+)"/g, `$1="${BASE}$2"`)
     .replace(/(src|href|action)='(\/[^']+)'/g, `$1='${BASE}$2'`)
+    .replace(/\s+crossorigin\s*(?:=\s*["'][^"']*["'])?/gi, "")
     .replace(/<\/body>/i, `${AUTO_CLICK_SCRIPT}</body>`);
 }
 
