@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ElevenLabs Agent</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0f0f0f;
+      color: #f0f0f0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      gap: 24px;
+    }
+
+    h1 {
+      font-size: 1.4rem;
+      font-weight: 500;
+      letter-spacing: 0.02em;
+      color: #aaa;
+    }
+
+    #status {
+      font-size: 1.1rem;
+      padding: 10px 24px;
+      border-radius: 999px;
+      background: #1e1e1e;
+      border: 1px solid #333;
+      min-width: 180px;
+      text-align: center;
+      transition: all 0.3s ease;
+    }
+
+    #status.listening  { border-color: #4ade80; color: #4ade80; }
+    #status.speaking   { border-color: #60a5fa; color: #60a5fa; }
+    #status.connecting { border-color: #facc15; color: #facc15; }
+    #status.error      { border-color: #f87171; color: #f87171; }
+
+    button {
+      padding: 12px 32px;
+      border-radius: 8px;
+      border: none;
+      font-size: 1rem;
+      cursor: pointer;
+      transition: opacity 0.2s;
+    }
+    button:hover { opacity: 0.85; }
+
+    #startBtn { background: #4ade80; color: #0f0f0f; font-weight: 600; }
+    #stopBtn  { background: #f87171; color: #0f0f0f; font-weight: 600; display: none; }
+
+    #log {
+      font-size: 0.8rem;
+      color: #555;
+      max-width: 420px;
+      text-align: center;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <h1>ElevenLabs Voice Agent</h1>
+  <div id="status">disconnected</div>
+  <div style="display:flex;gap:12px;">
+    <button id="startBtn">Start Conversation</button>
+    <button id="stopBtn">End Conversation</button>
+  </div>
+  <div id="log"></div>
+
+  <script type="module">
+    // ─── PASTE YOUR AGENT ID HERE ───────────────────────────────────────────
+    const AGENT_ID = "AGENT_ID_PLACEHOLDER";
+    // ────────────────────────────────────────────────────────────────────────
+
+    import { Conversation } from "https://esm.sh/@11labs/client@latest";
+
+    const statusEl  = document.getElementById("status");
+    const startBtn  = document.getElementById("startBtn");
+    const stopBtn   = document.getElementById("stopBtn");
+    const logEl     = document.getElementById("log");
+
+    let conversation = null;
+
+    function setStatus(text, cls) {
+      statusEl.textContent = text;
+      statusEl.className   = cls || "";
+    }
+
+    function log(msg) {
+      logEl.textContent = msg;
+      console.log(msg);
+    }
+
+    startBtn.addEventListener("click", async () => {
+      try {
+        setStatus("requesting mic…", "connecting");
+        log("Requesting microphone access…");
+
+        await navigator.mediaDevices.getUserMedia({ audio: true });
+
+        setStatus("connecting…", "connecting");
+        log("Connecting to ElevenLabs agent…");
+
+        conversation = await Conversation.startSession({
+          agentId: AGENT_ID,
+
+          onConnect() {
+            setStatus("listening", "listening");
+            log("Connected — agent is listening.");
+            startBtn.style.display = "none";
+            stopBtn.style.display  = "inline-block";
+          },
+
+          onDisconnect() {
+            setStatus("disconnected");
+            log("Disconnected.");
+            startBtn.style.display = "inline-block";
+            stopBtn.style.display  = "none";
+            conversation = null;
+          },
+
+          onModeChange({ mode }) {
+            if (mode === "speaking") {
+              setStatus("speaking", "speaking");
+              log("Agent is speaking…");
+            } else {
+              setStatus("listening", "listening");
+              log("Agent is listening…");
+            }
+          },
+
+          onError(error) {
+            setStatus("error", "error");
+            log("Error: " + (error?.message ?? String(error)));
+            console.error(error);
+          },
+        });
+
+      } catch (err) {
+        setStatus("error", "error");
+        log("Failed: " + (err?.message ?? String(err)));
+        console.error(err);
+      }
+    });
+
+    stopBtn.addEventListener("click", async () => {
+      if (conversation) {
+        await conversation.endSession();
+      }
+    });
+  </script>
+</body>
+</html>
