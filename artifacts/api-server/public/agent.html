@@ -76,7 +76,23 @@
       console.log(msg);
     }
 
+    const MAX_RETRIES   = 10;
+    const BASE_DELAY_MS = 2000;
+    const MAX_DELAY_MS  = 30000;
+
+    let retryCount = 0;
+    let retryTimer = null;
+
+    function scheduleReconnect() {
+      const delay = Math.min(BASE_DELAY_MS * 2 ** retryCount, MAX_DELAY_MS);
+      retryCount++;
+      setStatus("reconnecting…", "connecting");
+      log(`Reconnecting in ${Math.round(delay / 1000)}s… (attempt ${retryCount}/${MAX_RETRIES})`);
+      retryTimer = setTimeout(start, delay);
+    }
+
     async function start() {
+      clearTimeout(retryTimer);
       try {
         setStatus("requesting mic…", "connecting");
         log("Requesting microphone access…");
@@ -90,13 +106,18 @@
           agentId: AGENT_ID,
 
           onConnect() {
+            retryCount = 0;
             setStatus("listening", "listening");
             log("Connected — agent is listening.");
           },
 
           onDisconnect() {
-            setStatus("disconnected");
-            log("Disconnected.");
+            if (retryCount < MAX_RETRIES) {
+              scheduleReconnect();
+            } else {
+              setStatus("disconnected");
+              log("Max reconnection attempts reached. Reload to try again.");
+            }
           },
 
           onModeChange({ mode }) {
@@ -110,16 +131,18 @@
           },
 
           onError(error) {
-            setStatus("error", "error");
-            log("Error: " + (error?.message ?? String(error)));
             console.error(error);
           },
         });
 
       } catch (err) {
-        setStatus("error", "error");
-        log("Failed: " + (err?.message ?? String(err)));
         console.error(err);
+        if (retryCount < MAX_RETRIES) {
+          scheduleReconnect();
+        } else {
+          setStatus("error", "error");
+          log("Failed to connect after " + MAX_RETRIES + " attempts.");
+        }
       }
     }
 
