@@ -2,9 +2,11 @@ import { Router, type IRouter, type Request, type Response } from "express";
 
 const router: IRouter = Router();
 
-const RECALL_API_KEY = process.env.RECALL_API_KEY ?? "";
-const RECALL_REGION  = process.env.RECALL_REGION  ?? "us-west-2";
-const RECALL_BASE    = `https://${RECALL_REGION}.recall.ai/api/v1`;
+const RECALL_API_KEY  = process.env.RECALL_API_KEY ?? "";
+const RECALL_REGION   = process.env.RECALL_REGION  ?? "us-west-2";
+const RECALL_BASE     = `https://${RECALL_REGION}.recall.ai/api/v1`;
+const PUBLIC_DOMAIN   = (process.env.REPLIT_DOMAINS ?? "").split(",")[0].trim();
+const DEFAULT_AGENT_URL = `https://${PUBLIC_DOMAIN}/agent.html`;
 
 router.post("/launch", async (req: Request, res: Response) => {
   const { meeting_url, bot_name, agent_url } = req.body as {
@@ -30,7 +32,7 @@ router.post("/launch", async (req: Request, res: Response) => {
       camera: {
         kind: "webpage",
         config: {
-          url: agent_url || `https://${req.headers.host}/agent.html`,
+          url: agent_url || DEFAULT_AGENT_URL,
         },
       },
     },

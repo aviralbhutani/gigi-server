@@ -40,6 +40,8 @@ app.use(express.urlencoded({ extended: true }));
 app.use(express.static(join(__dirname, "../public")));
 
 app.use(webhookRouter);
+app.use(launchRouter);
+app.use(sessionRouter);
 
 app.use("/api", router);
 
