@@ -25,7 +25,7 @@ async function fetchAsset(file: string): Promise<CachedAsset> {
 // ── Asset proxy (/wa/:file) ───────────────────────────────────────────────────
 router.get("/wa/:file", async (req: Request, res: Response) => {
   try {
-    const { buf, ct } = await fetchAsset(req.params.file);
+    const { buf, ct } = await fetchAsset(String(req.params.file));
     res.setHeader("Content-Type", ct);
     res.setHeader("Cache-Control", "public, max-age=604800, immutable");
     res.send(buf);

@@ -2,17 +2,19 @@ import { Router, type IRouter, type Request, type Response } from "express";
 
 const router: IRouter = Router();
 
-const RECALL_API_KEY    = process.env.RECALL_API_KEY ?? "";
-const RECALL_REGION     = process.env.RECALL_REGION  ?? "us-west-2";
-const RECALL_BASE       = `https://${RECALL_REGION}.recall.ai/api/v1`;
-const PUBLIC_DOMAIN     = (process.env.REPLIT_DOMAINS ?? "").split(",")[0].trim();
-const DEFAULT_AGENT_URL = `https://${PUBLIC_DOMAIN}/gigi`;
+const RECALL_API_KEY = process.env.RECALL_API_KEY ?? "";
+const RECALL_REGION  = process.env.RECALL_REGION  ?? "us-west-2";
+const RECALL_BASE    = `https://${RECALL_REGION}.recall.ai/api/v1`;
+const PUBLIC_DOMAIN  = (process.env.REPLIT_DOMAINS ?? "").split(",")[0].trim();
+
+// Camera feed: gigi.html (visual only — no audio playback in browser)
+// Microphone:  websocket — Recall.ai connects to /audio-out and we push ElevenLabs TTS PCM
+// Mic input:   gigi.html captures getUserMedia → /audio-ws → ElevenLabs
 
 router.post("/launch", async (req: Request, res: Response) => {
-  const { meeting_url, bot_name, agent_url } = req.body as {
+  const { meeting_url, bot_name } = req.body as {
     meeting_url?: string;
     bot_name?: string;
-    agent_url?: string;
   };
 
   if (!meeting_url) {
@@ -25,7 +27,9 @@ router.post("/launch", async (req: Request, res: Response) => {
     return;
   }
 
-  const url = agent_url || DEFAULT_AGENT_URL;
+  const cameraUrl = `https://${PUBLIC_DOMAIN}/gigi.html`;
+  const audioOutWs = `wss://${PUBLIC_DOMAIN}/audio-out`;
+
   const payload = {
     meeting_url,
     bot_name: bot_name || "GiGi",
@@ -33,19 +37,21 @@ router.post("/launch", async (req: Request, res: Response) => {
       camera: {
         kind: "webpage",
         config: {
-          url,
+          url: cameraUrl,
           width: 1280,
           height: 720,
         },
       },
       microphone: {
-        kind: "webpage",
-        config: { url },
+        kind: "websocket",
+        config: {
+          url: audioOutWs,
+        },
       },
     },
   };
 
-  req.log.info({ meeting_url, bot_name: payload.bot_name }, "Launching bot");
+  req.log.info({ meeting_url, bot_name: payload.bot_name, cameraUrl, audioOutWs }, "Launching bot");
 
   const response = await fetch(`${RECALL_BASE}/bot/`, {
     method: "POST",
