@@ -60,13 +60,28 @@ let cachedHtml: string | null = null;
 let htmlCachedAt = 0;
 const HTML_TTL_MS = 5 * 60 * 1000; // re-fetch HTML every 5 min
 
+// Injected into <head> — disables expensive CSS effects that eat headless-browser GPU
+const PERF_CSS = `<style>
+  *{-webkit-font-smoothing:auto!important;text-rendering:optimizeSpeed!important}
+  *,*::before,*::after{will-change:auto!important;transform:none!important;filter:none!important;backdrop-filter:none!important}
+  video,canvas{image-rendering:pixelated!important}
+</style>`;
+
 function rewriteHtml(html: string): string {
   return html
+    // rewrite /assets/ to same-origin /wa/
     .replace(/["'](\/assets\/([^"'?#\s]+))["']/g, (_m, _full, file) => `"/wa/${file}"`)
+    // rewrite remaining absolute-root refs to welaunch.click (fonts, favicon, etc.)
     .replace(/(src|href)="(\/(?!wa\/)[^"]+)"/g, `$1="${BASE}$2"`)
     .replace(/(src|href)='(\/(?!wa\/)[^']+)'/g, `$1='${BASE}$2'`)
+    // strip crossorigin (no longer needed, everything is same-origin via /wa/)
     .replace(/\s+crossorigin(?:=["'][^"']*["'])?/gi, "")
-    .replace(/(<script\b[^>]*type="module")/i, `${ROUTER_FIX}\n$1`)
+    // strip the analytics tracker — saves network + CPU in the headless browser
+    .replace(/<script[^>]*~flock\.js[^>]*><\/script>/gi, "")
+    .replace(/<script[^>]*data-proxy-url[^>]*><\/script>/gi, "")
+    // inject React Router path fix before the module bundle
+    .replace(/(<script\b[^>]*type="module")/i, `${ROUTER_FIX}\n${PERF_CSS}\n$1`)
+    // inject auto-click at end of body
     .replace(/<\/body>/i, `${AUTO_CLICK}\n</body>`);
 }
 

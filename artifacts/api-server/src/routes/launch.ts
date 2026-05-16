@@ -25,6 +25,7 @@ router.post("/launch", async (req: Request, res: Response) => {
     return;
   }
 
+  const url = agent_url || DEFAULT_AGENT_URL;
   const payload = {
     meeting_url,
     bot_name: bot_name || "GiGi",
@@ -32,8 +33,14 @@ router.post("/launch", async (req: Request, res: Response) => {
       camera: {
         kind: "webpage",
         config: {
-          url: agent_url || DEFAULT_AGENT_URL,
+          url,
+          width: 1280,
+          height: 720,
         },
+      },
+      microphone: {
+        kind: "webpage",
+        config: { url },
       },
     },
   };
