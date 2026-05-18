@@ -7,6 +7,7 @@ import router from "./routes";
 import { webhookRouter } from "./routes/index";
 import launchRouter from "./routes/launch";
 import sessionRouter from "./routes/session";
+import botsRouter from "./routes/bots";
 import { logger } from "./lib/logger";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -42,6 +43,7 @@ app.use(express.static(join(__dirname, "../public")));
 app.use(webhookRouter);
 app.use(launchRouter);
 app.use(sessionRouter);
+app.use(botsRouter);
 
 app.use("/api", router);
 

@@ -7,7 +7,7 @@ id = "3B4_FFSkEVBkAeYMFRJ2e"
 [[services]]
 localPort = 8080
 name = "API Server"
-paths = ["/api", "/agent.html", "/webhook", "/launch", "/launch.html", "/session", "/public"]
+paths = ["/api", "/agent.html", "/webhook", "/launch", "/launch.html", "/session", "/bots", "/public", "/"]
 
 [services.development]
 run = "pnpm --filter @workspace/api-server run dev"
