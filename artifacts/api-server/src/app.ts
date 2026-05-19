@@ -8,6 +8,7 @@ import { webhookRouter } from "./routes/index";
 import launchRouter from "./routes/launch";
 import sessionRouter from "./routes/session";
 import botsRouter from "./routes/bots";
+import sendBotRouter from "./routes/sendBot";
 import { logger } from "./lib/logger";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -44,6 +45,7 @@ app.use(webhookRouter);
 app.use(launchRouter);
 app.use(sessionRouter);
 app.use(botsRouter);
+app.use(sendBotRouter);
 
 app.use("/api", router);
 

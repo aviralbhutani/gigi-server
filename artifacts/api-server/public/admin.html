@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GiGi Admin</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f5f5f5;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    .card {
+      background: #fff;
+      border-radius: 16px;
+      box-shadow: 0 4px 24px rgba(0,0,0,0.08);
+      padding: 40px;
+      width: 100%;
+      max-width: 480px;
+    }
+
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 32px;
+    }
+
+    .avatar {
+      width: 44px;
+      height: 44px;
+      background: #18181b;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-weight: 800;
+      font-size: 1.1rem;
+    }
+
+    .logo-text h1 {
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: #18181b;
+    }
+
+    .logo-text p {
+      font-size: 0.78rem;
+      color: #9ca3af;
+      margin-top: 1px;
+    }
+
+    label {
+      display: block;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: #6b7280;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 8px;
+    }
+
+    input[type="url"] {
+      width: 100%;
+      padding: 12px 16px;
+      border: 1.5px solid #e5e7eb;
+      border-radius: 10px;
+      font-size: 0.95rem;
+      color: #18181b;
+      outline: none;
+      transition: border-color 0.2s;
+      background: #fafafa;
+    }
+
+    input[type="url"]:focus {
+      border-color: #18181b;
+      background: #fff;
+    }
+
+    input[type="url"]::placeholder { color: #d1d5db; }
+
+    button {
+      margin-top: 16px;
+      width: 100%;
+      padding: 13px;
+      background: #18181b;
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.2s, transform 0.1s;
+    }
+
+    button:hover:not(:disabled) { opacity: 0.85; transform: translateY(-1px); }
+    button:active:not(:disabled) { transform: translateY(0); }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    #result {
+      margin-top: 16px;
+      padding: 14px 16px;
+      border-radius: 10px;
+      font-size: 0.85rem;
+      line-height: 1.6;
+      display: none;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    #result.success {
+      background: #f0fdf4;
+      border: 1.5px solid #86efac;
+      color: #166534;
+      display: block;
+    }
+
+    #result.error {
+      background: #fef2f2;
+      border: 1.5px solid #fca5a5;
+      color: #991b1b;
+      display: block;
+    }
+
+    .bot-id {
+      font-family: monospace;
+      font-size: 0.8rem;
+      background: #dcfce7;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">
+      <div class="avatar">G</div>
+      <div class="logo-text">
+        <h1>GiGi Admin</h1>
+        <p>Send AI agent to any meeting</p>
+      </div>
+    </div>
+
+    <label for="meetingUrl">Google Meet URL</label>
+    <input
+      type="url"
+      id="meetingUrl"
+      placeholder="https://meet.google.com/xxx-xxxx-xxx"
+      autofocus
+    />
+
+    <button id="sendBtn">Send GiGi to Meeting</button>
+
+    <div id="result"></div>
+  </div>
+
+  <script>
+    const sendBtn    = document.getElementById("sendBtn");
+    const meetingUrl = document.getElementById("meetingUrl");
+    const result     = document.getElementById("result");
+
+    async function send() {
+      const url = meetingUrl.value.trim();
+      if (!url) {
+        show("error", "Please enter a meeting URL.");
+        return;
+      }
+
+      sendBtn.disabled = true;
+      sendBtn.textContent = "Sending…";
+      result.className = "";
+      result.style.display = "none";
+
+      try {
+        const res  = await fetch("/send-bot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ meeting_url: url }),
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          const msg = typeof data.error === "string"
+            ? data.error
+            : JSON.stringify(data.error, null, 2);
+          show("error", "Failed to send GiGi:\n" + msg);
+        } else {
+          show("success", `GiGi is joining the meeting!\n\nBot ID: ${data.id}`);
+          meetingUrl.value = "";
+        }
+      } catch (err) {
+        show("error", "Network error: " + err.message);
+      } finally {
+        sendBtn.disabled = false;
+        sendBtn.textContent = "Send GiGi to Meeting";
+      }
+    }
+
+    sendBtn.addEventListener("click", send);
+    meetingUrl.addEventListener("keydown", e => { if (e.key === "Enter") send(); });
+
+    function show(type, msg) {
+      result.className = type;
+      result.textContent = msg;
+    }
+  </script>
+</body>
+</html>
