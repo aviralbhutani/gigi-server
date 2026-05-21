@@ -1,0 +1,8 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "vPJdfi_rRKta9YDmmWXi0"
+uri = "file://admin.txt"
+type = "text"
+title = "admin.html"
