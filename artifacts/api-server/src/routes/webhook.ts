@@ -21,7 +21,7 @@ router.post("/webhook", (req: Request, res: Response) => {
 
   if (event === "bot.call_started" || event === "bot.in_waiting_room") {
     console.log(`[WEBHOOK] ${event} — starting GiGi scheduler`);
-    startScheduler({ intervalMs: 30000, autoClick: false, narrate: true });
+    startScheduler({ intervalMs: 30000, autoClick: false, narrate: false });
   }
 
   if (event === "bot.call_ended" || event === "bot.done") {
