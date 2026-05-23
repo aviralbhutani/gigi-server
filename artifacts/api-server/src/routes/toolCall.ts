@@ -15,7 +15,6 @@ import {
   getPublicBase,
   autoStream,
 } from "../lib/recall";
-import { narrateText } from "../lib/narrate";
 
 const router: IRouter = Router();
 
@@ -88,12 +87,7 @@ async function handleBrowserAction(
             await autoStream("login");
             console.log("[LOGIN-BG] Recall updated — running Gemini analysis...");
             const bgAnalysis = await analyzeScreen(screenshotB64);
-            console.log("[LOGIN-BG] analysis complete — narrating...");
-            if (bgAnalysis.narration) {
-              await narrateText(bgAnalysis.narration).catch((e: unknown) =>
-                console.log("[LOGIN-BG] ⚠️  narration failed (non-fatal):", String(e))
-              );
-            }
+            console.log("[LOGIN-BG] analysis complete — GiGi speaks narration via ElevenLabs conversation ✅");
             console.log("[LOGIN-BG] ✅ all done");
           } catch (err) {
             console.log("[LOGIN-BG] ❌ background error:", String(err));
@@ -145,13 +139,7 @@ async function handleBrowserAction(
         console.log("[BROWSER-ACTION] analyze_screen — taking screenshot for Gemini...");
         const screenshotB64 = await browserScreenshot();
         analysis = await analyzeScreen(screenshotB64);
-        console.log("[BROWSER-ACTION] Gemini analysis complete ✅");
-        if (analysis.narration) {
-          console.log("[BROWSER-ACTION] injecting narration into Recall via ElevenLabs TTS...");
-          narrateText(analysis.narration).catch((e: unknown) =>
-            console.log("[BROWSER-ACTION] ⚠️  narration injection failed (non-fatal):", String(e))
-          );
-        }
+        console.log("[BROWSER-ACTION] Gemini analysis complete ✅ — GiGi speaks narration via message field");
         break;
       }
 
@@ -169,12 +157,6 @@ async function handleBrowserAction(
           }
         } else {
           console.log("[BROWSER-ACTION] no recommended_selector — skipping click");
-        }
-        if (analysis.narration) {
-          console.log("[BROWSER-ACTION] injecting narration into Recall via ElevenLabs TTS...");
-          narrateText(analysis.narration).catch((e: unknown) =>
-            console.log("[BROWSER-ACTION] ⚠️  narration injection failed (non-fatal):", String(e))
-          );
         }
         break;
       }
