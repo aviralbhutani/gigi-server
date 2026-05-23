@@ -1,4 +1,5 @@
 import { Router, type IRouter, type Request, type Response } from "express";
+import { trackBot } from "../lib/activeBots";
 
 const router: IRouter = Router();
 
@@ -64,6 +65,7 @@ router.post("/send-bot", async (req: Request, res: Response) => {
     return;
   }
 
+  trackBot(data.id as string);
   req.log.info({ botId: data.id }, "Bot sent");
   res.json(data);
 });
