@@ -10,46 +10,13 @@ import {
   ensureRaelLogin,
 } from "../lib/browser";
 import { analyzeScreen, type ScreenAnalysis } from "../lib/vision";
+import {
+  setRecallOutputMedia,
+  getPublicBase,
+  autoStream,
+} from "../lib/recall";
 
 const router: IRouter = Router();
-
-const RECALL_API_KEY = process.env.RECALL_API_KEY ?? "";
-const RECALL_BASE    = "https://us-west-2.recall.ai/api/v1";
-
-function getPublicBase(): string {
-  const domains = process.env.REPLIT_DOMAINS ?? "";
-  const host = domains.split(",")[0].trim();
-  return host ? `https://${host}` : "";
-}
-
-async function setRecallOutputMedia(botId: string, url: string): Promise<{ status: number; ok: boolean }> {
-  const body = { camera: { kind: "webpage", config: { url } } };
-  console.log(`[RECALL] POST output_media → botId=${botId} url=${url}`);
-  const r = await fetch(`${RECALL_BASE}/bot/${botId}/output_media/`, {
-    method: "POST",
-    headers: { Authorization: `Token ${RECALL_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const text = await r.text();
-  console.log(`[RECALL] response status=${r.status} body=${text.slice(0, 200)}`);
-  if (!r.ok) throw new Error(`Recall output_media failed ${r.status}: ${text}`);
-  return { status: r.status, ok: true };
-}
-
-/** After every browser action: re-resolve botId, push live page to Recall. */
-async function autoStream(label: string): Promise<void> {
-  const botId = getLatestBotId();
-  console.log(`[AUTO-STREAM] after "${label}" botId="${botId ?? "NONE"}"`);
-  if (!botId) return;
-  const base = getPublicBase();
-  if (!base) { console.log("[AUTO-STREAM] ⚠️  REPLIT_DOMAINS not set, skipping"); return; }
-  try {
-    const result = await setRecallOutputMedia(botId, `${base}/browser/live`);
-    console.log(`[AUTO-STREAM] ✅ Recall updated status=${result.status}`);
-  } catch (err) {
-    console.log(`[AUTO-STREAM] ⚠️  non-fatal: ${err}`);
-  }
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -135,11 +102,28 @@ async function handleBrowserAction(
         break;
 
       case "analyze_screen": {
-        console.log("[BROWSER-ACTION] analyze_screen — taking screenshot for Claude...");
+        console.log("[BROWSER-ACTION] analyze_screen — taking screenshot for Gemini...");
         const screenshotB64 = await browserScreenshot();
-        console.log(`[BROWSER-ACTION] screenshot taken (${screenshotB64.length} chars), sending to Claude...`);
         analysis = await analyzeScreen(screenshotB64);
-        console.log("[BROWSER-ACTION] Claude analysis complete ✅");
+        console.log("[BROWSER-ACTION] Gemini analysis complete ✅");
+        break;
+      }
+
+      case "analyze_and_click": {
+        console.log("[BROWSER-ACTION] analyze_and_click — screenshot → Gemini → auto-click...");
+        const screenshotB64 = await browserScreenshot();
+        analysis = await analyzeScreen(screenshotB64);
+        console.log(`[BROWSER-ACTION] Gemini says click: "${analysis.recommended_selector}"`);
+        if (analysis.recommended_selector) {
+          try {
+            await browserClick(analysis.recommended_selector);
+            console.log("[BROWSER-ACTION] auto-click done ✅");
+          } catch (clickErr) {
+            console.log(`[BROWSER-ACTION] ⚠️  auto-click failed (non-fatal): ${clickErr}`);
+          }
+        } else {
+          console.log("[BROWSER-ACTION] no recommended_selector — skipping click");
+        }
         break;
       }
 

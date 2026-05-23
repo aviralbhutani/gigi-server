@@ -11,6 +11,7 @@ import botsRouter from "./routes/bots";
 import sendBotRouter from "./routes/sendBot";
 import toolCallRouter from "./routes/toolCall";
 import browserRouter from "./routes/browser";
+import gigiRouter from "./routes/gigi";
 import { logger } from "./lib/logger";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -50,6 +51,7 @@ app.use(botsRouter);
 app.use(sendBotRouter);
 app.use(toolCallRouter);
 app.use(browserRouter);
+app.use(gigiRouter);
 
 app.use("/api", router);
 

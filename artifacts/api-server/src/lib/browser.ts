@@ -85,12 +85,12 @@ export async function browserGoto(url: string): Promise<void> {
 
 export async function browserScrollDown(): Promise<void> {
   const p = await getPage();
-  await p.evaluate(() => window.scrollBy(0, 500));
+  await p.evaluate(() => (globalThis as unknown as { scrollBy: (x: number, y: number) => void }).scrollBy(0, 500));
 }
 
 export async function browserScrollUp(): Promise<void> {
   const p = await getPage();
-  await p.evaluate(() => window.scrollBy(0, -500));
+  await p.evaluate(() => (globalThis as unknown as { scrollBy: (x: number, y: number) => void }).scrollBy(0, -500));
 }
 
 /**
