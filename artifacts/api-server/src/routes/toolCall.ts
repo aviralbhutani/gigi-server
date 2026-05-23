@@ -69,11 +69,38 @@ async function handleBrowserAction(
 
     switch (action) {
 
-      case "login":
-        console.log("[BROWSER-ACTION] logging into Rael Maps...");
-        await browserLoginRael();
-        console.log("[BROWSER-ACTION] login complete ✅");
-        break;
+      case "login": {
+        // Respond to ElevenLabs IMMEDIATELY — login takes 15-18s and will timeout otherwise.
+        // All heavy work (login → screenshot → Recall → analyze → narrate) runs in background.
+        console.log("[BROWSER-ACTION] login — sending immediate ACK to ElevenLabs, background starting...");
+        res.json({
+          success: true,
+          action,
+          message: "Logging into Rael Maps now — I'll have your live dispatch console up in just a moment.",
+        });
+        // Background: login → screenshot → push to Recall → Gemini analyze → TTS narrate
+        (async () => {
+          try {
+            console.log("[LOGIN-BG] starting login...");
+            await browserLoginRael();
+            console.log("[LOGIN-BG] login complete ✅ — streaming to Recall...");
+            const screenshotB64 = await browserScreenshot();
+            await autoStream("login");
+            console.log("[LOGIN-BG] Recall updated — running Gemini analysis...");
+            const bgAnalysis = await analyzeScreen(screenshotB64);
+            console.log("[LOGIN-BG] analysis complete — narrating...");
+            if (bgAnalysis.narration) {
+              await narrateText(bgAnalysis.narration).catch((e: unknown) =>
+                console.log("[LOGIN-BG] ⚠️  narration failed (non-fatal):", String(e))
+              );
+            }
+            console.log("[LOGIN-BG] ✅ all done");
+          } catch (err) {
+            console.log("[LOGIN-BG] ❌ background error:", String(err));
+          }
+        })();
+        return; // Already responded — skip post-switch res.json
+      }
 
       case "scroll_down":
         console.log("[BROWSER-ACTION] scrolling down...");
