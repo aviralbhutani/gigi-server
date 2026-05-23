@@ -1,0 +1,60 @@
+Yes! Paste this trimmed version focused only on Rael:
+
+
+I want to add Playwright browser automation to this server so our AI agent GiGi can log into Rael Maps and show it around during a Google Meet call via Recall.ai.
+Here's exactly what I need:
+1. Install Playwright
+Install playwright and download Chromium. Handle any Replit-specific issues with installing Playwright in this environment.
+2. Create a persistent browser session manager
+
+One Chromium instance that stays alive between requests
+Single page/tab that persists
+Methods: goto(url), scrollDown(), scrollUp(), click(selector), screenshot()
+Run headless for now
+
+3. Create these endpoints:
+POST /browser/start
+
+Launches browser, navigates to { url } from request body
+Returns screenshot as base64
+
+POST /browser/login
+
+Logs into Rael Maps using RAEL_EMAIL and RAEL_PASSWORD from environment variables
+Goes to https://rael.facility19.com
+Finds email and password fields, fills them, clicks login
+Waits for navigation
+Returns screenshot as base64 to confirm login worked
+
+POST /browser/action
+
+Receives { action, target }
+Actions: scroll_down, scroll_up, click, navigate, screenshot
+Performs action on current open page
+Returns screenshot as base64
+
+POST /browser/stream-to-recall
+
+Receives { botId }
+Takes the current browser screenshot
+Updates the Recall.ai bot's Output Media to show a webpage that displays this screenshot
+Use the existing RECALL_API_KEY already in the server
+
+4. Update /tool-call endpoint
+If the incoming body has type: "browser_action", route it like this:
+
+action: "login" → call browser login for rael
+action: "scroll_down" → scroll down
+action: "scroll_up" → scroll up
+action: "click", target: "something" → click that element
+action: "navigate", target: "/some/path" → navigate there
+action: "screenshot" → take screenshot
+After every action, automatically call /browser/stream-to-recall with the current active bot ID
+
+5. Environment variables I will add to Replit Secrets:
+RAEL_EMAIL and RAEL_PASSWORD
+After building tell me:
+
+Any issues running Playwright in Replit
+How to test /browser/login manually to confirm it works
+What the screenshot response looks like so I can verify it

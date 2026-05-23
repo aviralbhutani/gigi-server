@@ -10,6 +10,7 @@ import sessionRouter from "./routes/session";
 import botsRouter from "./routes/bots";
 import sendBotRouter from "./routes/sendBot";
 import toolCallRouter from "./routes/toolCall";
+import browserRouter from "./routes/browser";
 import { logger } from "./lib/logger";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -48,6 +49,7 @@ app.use(sessionRouter);
 app.use(botsRouter);
 app.use(sendBotRouter);
 app.use(toolCallRouter);
+app.use(browserRouter);
 
 app.use("/api", router);
 
