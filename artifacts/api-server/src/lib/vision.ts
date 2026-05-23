@@ -26,10 +26,10 @@ export async function analyzeScreen(screenshotBase64: string): Promise<ScreenAna
     throw new Error("GEMINI_API_KEY environment variable is not set");
   }
 
-  console.log("[VISION] Sending screenshot to Gemini gemini-2.0-flash for analysis...");
+  console.log("[VISION] Sending screenshot to Gemini gemini-flash-latest for analysis...");
 
   const genAI = new GoogleGenerativeAI(apiKey);
-  const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
+  const model = genAI.getGenerativeModel({ model: "gemini-flash-latest" });
 
   const result = await model.generateContent([
     {
