@@ -9,6 +9,7 @@ const RECALL_BASE    = "https://us-west-2.recall.ai/api/v1";
 router.post("/tool-call", async (req: Request, res: Response) => {
   const { url, description } = req.body as { url?: string; description?: string };
 
+  console.log("TOOL CALL RECEIVED", JSON.stringify(req.body, null, 2));
   req.log.info({ url, description }, "tool-call received");
 
   if (!url) {
@@ -33,7 +34,7 @@ router.post("/tool-call", async (req: Request, res: Response) => {
   };
 
   const response = await fetch(`${RECALL_BASE}/bot/${botId}/output_media/`, {
-    method: "PATCH",
+    method: "PUT",
     headers: {
       Authorization: `Token ${RECALL_API_KEY}`,
       "Content-Type": "application/json",

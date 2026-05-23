@@ -66,6 +66,7 @@ router.post("/send-bot", async (req: Request, res: Response) => {
   }
 
   trackBot(data.id as string);
+  console.log("BOT STORED:", data.id);
   req.log.info({ botId: data.id }, "Bot sent");
   res.json(data);
 });
