@@ -110,35 +110,49 @@ export async function browserLoginRael(): Promise<string> {
   const p = await getPage();
   console.log("BROWSER LOGIN: navigating to rael.facility19.com");
   await p.goto("https://rael.facility19.com", { waitUntil: "domcontentloaded", timeout: 30000 });
+  await p.waitForTimeout(1000);
 
-  await p.waitForSelector('input[type="email"], input[name="email"], input[placeholder*="email" i], input[type="text"]', { timeout: 15000 });
+  // Click "Sign in" link/button if we're on the landing page
+  const signInBtn = await p.$('a:has-text("Sign in"), button:has-text("Sign in"), a[href*="sign"], a[href*="login"]');
+  if (signInBtn) {
+    console.log("BROWSER LOGIN: clicking Sign in button");
+    await Promise.all([
+      p.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 15000 }).catch(() => {}),
+      signInBtn.click(),
+    ]);
+    await p.waitForTimeout(1500);
+  }
 
-  const emailInput = await p.$('input[type="email"]') ??
-    await p.$('input[name="email"]') ??
-    await p.$('input[placeholder*="email" i]') ??
-    await p.$('input[type="text"]');
+  console.log("BROWSER LOGIN: current URL:", p.url());
 
+  // Wait for the email field — placeholder says "Enter your email"
+  await p.waitForSelector('input[placeholder*="email" i], input[type="email"], input[name="email"]', { timeout: 15000 });
+
+  const emailInput = await p.$('input[placeholder*="email" i]') ??
+    await p.$('input[type="email"]') ??
+    await p.$('input[name="email"]');
   if (!emailInput) throw new Error("Could not find email field");
   await emailInput.fill(email);
 
-  const passwordInput = await p.$('input[type="password"]');
+  const passwordInput = await p.$('input[type="password"], input[placeholder*="password" i]');
   if (!passwordInput) throw new Error("Could not find password field");
   await passwordInput.fill(password);
 
-  const submitBtn = await p.$('button[type="submit"]') ??
+  const submitBtn = await p.$('button:has-text("Sign in")') ??
+    await p.$('button[type="submit"]') ??
     await p.$('input[type="submit"]') ??
-    await p.$('button:has-text("Login")') ??
-    await p.$('button:has-text("Sign in")') ??
-    await p.$('button:has-text("Log in")');
+    await p.$('button:has-text("Log in")') ??
+    await p.$('button:has-text("Login")');
 
   if (!submitBtn) throw new Error("Could not find submit button");
 
+  console.log("BROWSER LOGIN: submitting credentials");
   await Promise.all([
     p.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 20000 }).catch(() => {}),
     submitBtn.click(),
   ]);
 
-  await p.waitForTimeout(2000);
+  await p.waitForTimeout(2500);
   console.log("BROWSER LOGIN: done, current URL:", p.url());
   return browserScreenshot();
 }
