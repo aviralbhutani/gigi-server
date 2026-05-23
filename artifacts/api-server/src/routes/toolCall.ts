@@ -34,7 +34,7 @@ router.post("/tool-call", async (req: Request, res: Response) => {
   };
 
   const response = await fetch(`${RECALL_BASE}/bot/${botId}/output_media/`, {
-    method: "PUT",
+    method: "POST",
     headers: {
       Authorization: `Token ${RECALL_API_KEY}`,
       "Content-Type": "application/json",
