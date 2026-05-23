@@ -3,6 +3,7 @@ import { execSync } from "child_process";
 
 let browser: Browser | null = null;
 let page: Page | null = null;
+let raelLoggedIn = false;
 
 function getChromiumPath(): string {
   const envPath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
@@ -25,15 +26,18 @@ function getChromiumPath(): string {
   }
 
   try {
-    const found = execSync("which chromium 2>/dev/null || which chromium-browser 2>/dev/null || which google-chrome 2>/dev/null", {
-      encoding: "utf8",
-    }).trim();
+    const found = execSync(
+      "which chromium 2>/dev/null || which chromium-browser 2>/dev/null || which google-chrome 2>/dev/null",
+      { encoding: "utf8" }
+    ).trim();
     if (found) return found;
   } catch {
     // ignore
   }
 
-  throw new Error("Chromium binary not found. Set PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH or install chromium.");
+  throw new Error(
+    "Chromium binary not found. Set PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH or install chromium."
+  );
 }
 
 export async function ensureBrowser(): Promise<{ browser: Browser; page: Page }> {
@@ -43,6 +47,7 @@ export async function ensureBrowser(): Promise<{ browser: Browser; page: Page }>
 
   if (browser) {
     try { await browser.close(); } catch { /* ignore */ }
+    raelLoggedIn = false;
   }
 
   const executablePath = getChromiumPath();
@@ -93,10 +98,26 @@ export async function browserClick(selector: string): Promise<void> {
   await p.click(selector, { timeout: 10000 });
 }
 
+/** Returns a base64-encoded JPEG screenshot */
 export async function browserScreenshot(): Promise<string> {
   const p = await getPage();
-  const buf = await p.screenshot({ type: "jpeg", quality: 80 });
+  const buf = await p.screenshot({ type: "jpeg", quality: 85 });
   return buf.toString("base64");
+}
+
+/** Returns a raw JPEG Buffer — used by the /browser/screenshot.jpg endpoint */
+export async function browserScreenshotRaw(): Promise<Buffer> {
+  const p = await getPage();
+  return p.screenshot({ type: "jpeg", quality: 85 }) as Promise<Buffer>;
+}
+
+/** Logs into Rael Maps. Skips if already logged in this session. */
+export async function ensureRaelLogin(): Promise<void> {
+  if (raelLoggedIn) {
+    console.log("BROWSER LOGIN: already logged in, skipping");
+    return;
+  }
+  await browserLoginRael();
 }
 
 export async function browserLoginRael(): Promise<string> {
@@ -113,7 +134,9 @@ export async function browserLoginRael(): Promise<string> {
   await p.waitForTimeout(1000);
 
   // Click "Sign in" link/button if we're on the landing page
-  const signInBtn = await p.$('a:has-text("Sign in"), button:has-text("Sign in"), a[href*="sign"], a[href*="login"]');
+  const signInBtn = await p.$(
+    'a:has-text("Sign in"), button:has-text("Sign in"), a[href*="sign"], a[href*="login"]'
+  );
   if (signInBtn) {
     console.log("BROWSER LOGIN: clicking Sign in button");
     await Promise.all([
@@ -125,25 +148,31 @@ export async function browserLoginRael(): Promise<string> {
 
   console.log("BROWSER LOGIN: current URL:", p.url());
 
-  // Wait for the email field — placeholder says "Enter your email"
-  await p.waitForSelector('input[placeholder*="email" i], input[type="email"], input[name="email"]', { timeout: 15000 });
+  // Wait for the email field
+  await p.waitForSelector(
+    'input[placeholder*="email" i], input[type="email"], input[name="email"]',
+    { timeout: 15000 }
+  );
 
-  const emailInput = await p.$('input[placeholder*="email" i]') ??
-    await p.$('input[type="email"]') ??
-    await p.$('input[name="email"]');
+  const emailInput =
+    (await p.$('input[placeholder*="email" i]')) ??
+    (await p.$('input[type="email"]')) ??
+    (await p.$('input[name="email"]'));
   if (!emailInput) throw new Error("Could not find email field");
   await emailInput.fill(email);
 
-  const passwordInput = await p.$('input[type="password"], input[placeholder*="password" i]');
+  const passwordInput = await p.$(
+    'input[type="password"], input[placeholder*="password" i]'
+  );
   if (!passwordInput) throw new Error("Could not find password field");
   await passwordInput.fill(password);
 
-  const submitBtn = await p.$('button:has-text("Sign in")') ??
-    await p.$('button[type="submit"]') ??
-    await p.$('input[type="submit"]') ??
-    await p.$('button:has-text("Log in")') ??
-    await p.$('button:has-text("Login")');
-
+  const submitBtn =
+    (await p.$('button:has-text("Sign in")')) ??
+    (await p.$('button[type="submit"]')) ??
+    (await p.$('input[type="submit"]')) ??
+    (await p.$('button:has-text("Log in")')) ??
+    (await p.$('button:has-text("Login")'));
   if (!submitBtn) throw new Error("Could not find submit button");
 
   console.log("BROWSER LOGIN: submitting credentials");
@@ -154,6 +183,8 @@ export async function browserLoginRael(): Promise<string> {
 
   await p.waitForTimeout(2500);
   console.log("BROWSER LOGIN: done, current URL:", p.url());
+
+  raelLoggedIn = true;
   return browserScreenshot();
 }
 
@@ -162,5 +193,6 @@ export async function closeBrowser(): Promise<void> {
     await browser.close();
     browser = null;
     page = null;
+    raelLoggedIn = false;
   }
 }

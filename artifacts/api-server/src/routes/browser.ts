@@ -6,13 +6,69 @@ import {
   browserScrollUp,
   browserClick,
   browserScreenshot,
+  browserScreenshotRaw,
   browserLoginRael,
+  ensureRaelLogin,
 } from "../lib/browser";
 
 const router: IRouter = Router();
 
-const RECALL_API_KEY = process.env.RECALL_API_KEY ?? "";
-const RECALL_BASE = "https://us-west-2.recall.ai/api/v1";
+/** GET /browser/screenshot.jpg
+ *  Returns the current Playwright page as a fresh JPEG.
+ *  Recall.ai's output_media webpage can embed this as an <img> src.
+ */
+router.get("/browser/screenshot.jpg", async (_req: Request, res: Response) => {
+  try {
+    const buf = await browserScreenshotRaw();
+    res.set("Content-Type", "image/jpeg");
+    res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.send(buf);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).send(msg);
+  }
+});
+
+/** GET /browser/live
+ *  Returns an HTML page that auto-refreshes the screenshot every 2 seconds.
+ *  Point Recall's output_media at this URL so the bot shows our logged-in browser.
+ */
+router.get("/browser/live", (_req: Request, res: Response) => {
+  const host = (process.env.REPLIT_DOMAINS ?? "").split(",")[0].trim();
+  const screenshotUrl = host
+    ? `https://${host}/browser/screenshot.jpg`
+    : "/browser/screenshot.jpg";
+
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>GiGi Live View</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #000; width: 100vw; height: 100vh; overflow: hidden; }
+    img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  </style>
+</head>
+<body>
+  <img id="frame" src="${screenshotUrl}?t=0" alt="live view">
+  <script>
+    const img = document.getElementById('frame');
+    const base = '${screenshotUrl}';
+    let t = 1;
+    setInterval(() => {
+      const next = new Image();
+      next.onload = () => { img.src = next.src; };
+      next.src = base + '?t=' + (t++);
+    }, 2000);
+  </script>
+</body>
+</html>`;
+
+  res.set("Content-Type", "text/html");
+  res.set("Cache-Control", "no-store");
+  res.send(html);
+});
 
 router.post("/browser/start", async (req: Request, res: Response) => {
   const { url } = req.body as { url?: string };
@@ -60,11 +116,17 @@ router.post("/browser/action", async (req: Request, res: Response) => {
         await browserScrollUp();
         break;
       case "click":
-        if (!target) { res.status(400).json({ success: false, error: "target is required for click" }); return; }
+        if (!target) {
+          res.status(400).json({ success: false, error: "target is required for click" });
+          return;
+        }
         await browserClick(target);
         break;
       case "navigate":
-        if (!target) { res.status(400).json({ success: false, error: "target is required for navigate" }); return; }
+        if (!target) {
+          res.status(400).json({ success: false, error: "target is required for navigate" });
+          return;
+        }
         await browserGoto(target);
         break;
       case "screenshot":
@@ -83,51 +145,15 @@ router.post("/browser/action", async (req: Request, res: Response) => {
   }
 });
 
-router.post("/browser/stream-to-recall", async (req: Request, res: Response) => {
-  const { botId } = req.body as { botId?: string };
-  if (!botId) {
-    res.status(400).json({ success: false, error: "botId is required" });
-    return;
-  }
-  if (!RECALL_API_KEY) {
-    res.status(500).json({ success: false, error: "RECALL_API_KEY not configured" });
-    return;
-  }
+router.post("/browser/ensure-login", async (req: Request, res: Response) => {
   try {
+    await ensureRaelLogin();
     const screenshot = await browserScreenshot();
-
-    const patchBody = {
-      camera: {
-        kind: "webpage",
-        config: {
-          url: `data:text/html,<html style="margin:0;padding:0;background:#000"><img src="data:image/jpeg;base64,${screenshot}" style="width:100%;height:100%;object-fit:contain"></html>`,
-        },
-      },
-    };
-
-    const response = await fetch(`${RECALL_BASE}/bot/${botId}/output_media/`, {
-      method: "POST",
-      headers: {
-        Authorization: `Token ${RECALL_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(patchBody),
-    });
-
-    const text = await response.text();
-    let data: unknown;
-    try { data = JSON.parse(text); } catch { data = text; }
-
-    if (!response.ok) {
-      res.status(response.status).json({ success: false, error: data });
-      return;
-    }
-
-    req.log.info({ botId }, "Screenshot streamed to Recall bot");
+    req.log.info("ensureRaelLogin completed");
     res.json({ success: true, screenshot });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    req.log.error({ err: msg }, "stream-to-recall failed");
+    req.log.error({ err: msg }, "ensureRaelLogin failed");
     res.status(500).json({ success: false, error: msg });
   }
 });
