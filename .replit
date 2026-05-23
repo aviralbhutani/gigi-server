@@ -32,6 +32,7 @@ externalPort = 80
 [userenv.shared]
 RECALL_REGION = "us-west-2"
 PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = "/nix/store/qa9cnw4v5xkxyip6mb9kxqfq1z4x2dx1-chromium-138.0.7204.100/bin/chromium"
+ELEVENLABS_VOICE_ID = "qSeXEcewz7tA0Q0qk9fHd"
 
 [nix]
 channel = "stable-25_05"
