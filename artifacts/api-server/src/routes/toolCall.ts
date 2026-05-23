@@ -102,6 +102,18 @@ async function handleBrowserAction(
         console.log("[BROWSER-ACTION] screenshot only");
         break;
 
+      case "show_whiteboard": {
+        const botId = getLatestBotId();
+        if (botId) {
+          await setRecallOutputMedia(botId, "https://welaunch.click/?agent=gigi-avi");
+          console.log("[BROWSER-ACTION] whiteboard restored ✅");
+        } else {
+          console.log("[BROWSER-ACTION] show_whiteboard — no active bot, skipping Recall update");
+        }
+        res.json({ success: true, action });
+        return;
+      }
+
       case "analyze_screen": {
         console.log("[BROWSER-ACTION] analyze_screen — taking screenshot for Gemini...");
         const screenshotB64 = await browserScreenshot();

@@ -3,8 +3,9 @@ import { trackBot } from "../lib/activeBots";
 
 const router: IRouter = Router();
 
-const RECALL_API_KEY = process.env.RECALL_API_KEY ?? "";
-const RECALL_BASE    = "https://us-west-2.recall.ai/api/v1";
+const RECALL_API_KEY    = process.env.RECALL_API_KEY ?? "";
+const RECALL_BASE       = "https://us-west-2.recall.ai/api/v1";
+const DEFAULT_AGENT_URL = "https://welaunch.click/?agent=gigi-avi";
 
 function recallHeaders() {
   return {
@@ -24,10 +25,6 @@ router.post("/send-bot", async (req: Request, res: Response) => {
     res.status(400).json({ error: "meeting_url is required" });
     return;
   }
-  if (!agent_url) {
-    res.status(400).json({ error: "agent_url is required" });
-    return;
-  }
   if (!RECALL_API_KEY) {
     res.status(500).json({ error: "RECALL_API_KEY not configured on server" });
     return;
@@ -39,7 +36,7 @@ router.post("/send-bot", async (req: Request, res: Response) => {
     output_media: {
       camera: {
         kind: "webpage",
-        config: { url: agent_url },
+        config: { url: agent_url || DEFAULT_AGENT_URL },
       },
     },
     variant: {
