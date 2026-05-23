@@ -15,6 +15,7 @@ import {
   getPublicBase,
   autoStream,
 } from "../lib/recall";
+import { narrateText } from "../lib/narrate";
 
 const router: IRouter = Router();
 
@@ -106,6 +107,12 @@ async function handleBrowserAction(
         const screenshotB64 = await browserScreenshot();
         analysis = await analyzeScreen(screenshotB64);
         console.log("[BROWSER-ACTION] Gemini analysis complete ✅");
+        if (analysis.narration) {
+          console.log("[BROWSER-ACTION] injecting narration into Recall via ElevenLabs TTS...");
+          narrateText(analysis.narration).catch((e: unknown) =>
+            console.log("[BROWSER-ACTION] ⚠️  narration injection failed (non-fatal):", String(e))
+          );
+        }
         break;
       }
 
@@ -123,6 +130,12 @@ async function handleBrowserAction(
           }
         } else {
           console.log("[BROWSER-ACTION] no recommended_selector — skipping click");
+        }
+        if (analysis.narration) {
+          console.log("[BROWSER-ACTION] injecting narration into Recall via ElevenLabs TTS...");
+          narrateText(analysis.narration).catch((e: unknown) =>
+            console.log("[BROWSER-ACTION] ⚠️  narration injection failed (non-fatal):", String(e))
+          );
         }
         break;
       }
@@ -142,8 +155,15 @@ async function handleBrowserAction(
     req.log.info({ action, target, botId }, "Browser action completed");
 
     if (analysis) {
-      // analyze_screen — return the full AI analysis plus the screenshot
-      res.json({ success: true, action, botId: botId ?? null, analysis, screenshot });
+      res.json({
+        success: true,
+        action,
+        botId: botId ?? null,
+        // top-level message = what GiGi should say out loud
+        message: analysis.narration,
+        analysis,
+        screenshot,
+      });
     } else {
       res.json({ success: true, action, botId: botId ?? null, screenshot });
     }

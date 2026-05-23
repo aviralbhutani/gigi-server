@@ -1,6 +1,5 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { trackBot, getAllBotIds } from "../lib/activeBots";
-import { startScheduler, stopScheduler } from "../lib/scheduler";
 
 const router: IRouter = Router();
 
@@ -19,15 +18,7 @@ router.post("/webhook", (req: Request, res: Response) => {
     console.log(`[WEBHOOK] auto-tracked botId=${botId} from event=${event}`);
   }
 
-  if (event === "bot.call_started" || event === "bot.in_waiting_room") {
-    console.log(`[WEBHOOK] ${event} — starting GiGi scheduler`);
-    startScheduler({ intervalMs: 30000, autoClick: false, narrate: false });
-  }
-
-  if (event === "bot.call_ended" || event === "bot.done") {
-    console.log(`[WEBHOOK] ${event} — stopping GiGi scheduler`);
-    stopScheduler();
-  }
+  console.log(`[WEBHOOK] event=${event} botId=${botId ?? "none"} — GiGi drives all actions via /tool-call`);
 
   res.json({ received: true });
 });
