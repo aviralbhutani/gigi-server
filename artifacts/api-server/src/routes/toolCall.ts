@@ -9,6 +9,7 @@ import {
   browserScreenshot,
   ensureRaelLogin,
 } from "../lib/browser";
+import { analyzeScreen, type ScreenAnalysis } from "../lib/vision";
 
 const router: IRouter = Router();
 
@@ -31,26 +32,39 @@ async function setRecallOutputMedia(botId: string, url: string): Promise<{ statu
   });
   const text = await r.text();
   console.log(`[RECALL] response status=${r.status} body=${text.slice(0, 200)}`);
-  if (!r.ok) {
-    throw new Error(`Recall output_media failed ${r.status}: ${text}`);
-  }
+  if (!r.ok) throw new Error(`Recall output_media failed ${r.status}: ${text}`);
   return { status: r.status, ok: true };
 }
 
+/** After every browser action: re-resolve botId, push live page to Recall. */
+async function autoStream(label: string): Promise<void> {
+  const botId = getLatestBotId();
+  console.log(`[AUTO-STREAM] after "${label}" botId="${botId ?? "NONE"}"`);
+  if (!botId) return;
+  const base = getPublicBase();
+  if (!base) { console.log("[AUTO-STREAM] ⚠️  REPLIT_DOMAINS not set, skipping"); return; }
+  try {
+    const result = await setRecallOutputMedia(botId, `${base}/browser/live`);
+    console.log(`[AUTO-STREAM] ✅ Recall updated status=${result.status}`);
+  } catch (err) {
+    console.log(`[AUTO-STREAM] ⚠️  non-fatal: ${err}`);
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
 router.post("/tool-call", async (req: Request, res: Response) => {
-  // ── 1. Log EVERYTHING that arrives ──────────────────────────────────────────
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
   console.log("[TOOL-CALL] INCOMING BODY:", JSON.stringify(req.body, null, 2));
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
 
-  const body = req.body as Record<string, unknown>;
+  const body       = req.body as Record<string, unknown>;
   const bodyType   = body.type;
   const bodyUrl    = body.url;
   const bodyAction = body.action;
 
   console.log(`[TOOL-CALL] type="${bodyType}"  url="${bodyUrl}"  action="${bodyAction}"`);
 
-  // ── 2. ROUTING DECISION ─────────────────────────────────────────────────────
   if (bodyType === "browser_action") {
     console.log("[TOOL-CALL] ✅ PATH → browser_action");
     return handleBrowserAction(req, res, body);
@@ -71,10 +85,8 @@ async function handleBrowserAction(
   res: Response,
   body: Record<string, unknown>
 ): Promise<void> {
-  const action = body.action as string | undefined;
-  const target = body.target as string | undefined;
-  // NOTE: look up botId AFTER action completes (login takes ~6s; bot may not
-  // be stored yet when the handler starts). We resolve it again at push time.
+  const action       = body.action as string | undefined;
+  const target       = body.target as string | undefined;
   const botIdAtStart = getLatestBotId();
 
   console.log(`[BROWSER-ACTION] action="${action}" target="${target}" botId-at-start="${botIdAtStart ?? "NONE"}"`);
@@ -85,8 +97,10 @@ async function handleBrowserAction(
   }
 
   try {
-    // ── Execute the browser command ────────────────────────────────────────
+    let analysis: ScreenAnalysis | undefined;
+
     switch (action) {
+
       case "login":
         console.log("[BROWSER-ACTION] logging into Rael Maps...");
         await browserLoginRael();
@@ -104,26 +118,30 @@ async function handleBrowserAction(
         break;
 
       case "click":
-        if (!target) {
-          res.status(400).json({ success: false, error: "target required for click" });
-          return;
-        }
-        console.log(`[BROWSER-ACTION] clicking selector="${target}"`);
+        if (!target) { res.status(400).json({ success: false, error: "target required for click" }); return; }
+        console.log(`[BROWSER-ACTION] clicking "${target}" (text-first, CSS fallback)...`);
         await browserClick(target);
+        console.log("[BROWSER-ACTION] click + 2s wait complete ✅");
         break;
 
       case "navigate":
-        if (!target) {
-          res.status(400).json({ success: false, error: "target required for navigate" });
-          return;
-        }
-        console.log(`[BROWSER-ACTION] navigating to "${target}"`);
+        if (!target) { res.status(400).json({ success: false, error: "target required for navigate" }); return; }
+        console.log(`[BROWSER-ACTION] navigating to "${target}"...`);
         await browserGoto(target);
         break;
 
       case "screenshot":
-        console.log("[BROWSER-ACTION] screenshot only, no navigation");
+        console.log("[BROWSER-ACTION] screenshot only");
         break;
+
+      case "analyze_screen": {
+        console.log("[BROWSER-ACTION] analyze_screen — taking screenshot for Claude...");
+        const screenshotB64 = await browserScreenshot();
+        console.log(`[BROWSER-ACTION] screenshot taken (${screenshotB64.length} chars), sending to Claude...`);
+        analysis = await analyzeScreen(screenshotB64);
+        console.log("[BROWSER-ACTION] Claude analysis complete ✅");
+        break;
+      }
 
       default:
         console.log(`[BROWSER-ACTION] ❌ unknown action="${action}"`);
@@ -131,36 +149,20 @@ async function handleBrowserAction(
         return;
     }
 
-    // ── Take a screenshot of the current state ─────────────────────────────
+    // ── Auto-stream: screenshot + push live page to Recall after EVERY action ──
     const screenshot = await browserScreenshot();
     console.log(`[BROWSER-ACTION] screenshot taken (${screenshot.length} base64 chars)`);
+    await autoStream(action);
 
-    // ── Push to Recall.ai output_media ─────────────────────────────────────
-    // Re-resolve botId NOW (after the action) — the action may have taken several
-    // seconds (e.g. login ~6s) during which /send-bot or a webhook may have stored it.
     const botId = getLatestBotId();
-    console.log(`[BROWSER-ACTION] botId-at-push="${botId ?? "NONE"}"`);
-
-    if (botId) {
-      const base = getPublicBase();
-      if (base) {
-        const liveUrl = `${base}/browser/live`;
-        console.log(`[BROWSER-ACTION] pushing live page to Recall botId=${botId} url=${liveUrl}`);
-        try {
-          const result = await setRecallOutputMedia(botId, liveUrl);
-          console.log(`[BROWSER-ACTION] Recall output_media updated ✅ status=${result.status}`);
-        } catch (recallErr) {
-          console.log(`[BROWSER-ACTION] ⚠️  Recall output_media error (non-fatal): ${recallErr}`);
-        }
-      } else {
-        console.log("[BROWSER-ACTION] ⚠️  REPLIT_DOMAINS not set — cannot build live URL, skipping Recall push");
-      }
-    } else {
-      console.log("[BROWSER-ACTION] ⚠️  no active botId even after action completed — Recall push skipped");
-    }
-
     req.log.info({ action, target, botId }, "Browser action completed");
-    res.json({ success: true, action, botId: botId ?? null, screenshot });
+
+    if (analysis) {
+      // analyze_screen — return the full AI analysis plus the screenshot
+      res.json({ success: true, action, botId: botId ?? null, analysis, screenshot });
+    } else {
+      res.json({ success: true, action, botId: botId ?? null, screenshot });
+    }
 
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -189,7 +191,6 @@ async function handleShowScreen(
     return;
   }
 
-  // ── Special case: Rael URL → login then show live page ────────────────────
   let targetUrl = url;
   const isRaelUrl = url.toLowerCase().includes("rael");
   console.log(`[SHOW-SCREEN] isRaelUrl=${isRaelUrl}`);
@@ -216,7 +217,6 @@ async function handleShowScreen(
     }
   }
 
-  // ── Send to Recall ────────────────────────────────────────────────────────
   console.log(`[SHOW-SCREEN] calling setRecallOutputMedia botId=${botId} targetUrl=${targetUrl}`);
   try {
     const result = await setRecallOutputMedia(botId, targetUrl);

@@ -10,6 +10,7 @@ import {
   browserLoginRael,
   ensureRaelLogin,
 } from "../lib/browser";
+import { analyzeScreen } from "../lib/vision";
 
 const router: IRouter = Router();
 
@@ -131,6 +132,13 @@ router.post("/browser/action", async (req: Request, res: Response) => {
         break;
       case "screenshot":
         break;
+      case "analyze_screen": {
+        const screenshotB64 = await browserScreenshot();
+        const analysis = await analyzeScreen(screenshotB64);
+        req.log.info({ action }, "analyze_screen complete");
+        res.json({ success: true, analysis, screenshot: screenshotB64 });
+        return;
+      }
       default:
         res.status(400).json({ success: false, error: `Unknown action: ${action}` });
         return;

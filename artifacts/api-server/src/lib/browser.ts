@@ -93,9 +93,25 @@ export async function browserScrollUp(): Promise<void> {
   await p.evaluate(() => window.scrollBy(0, -500));
 }
 
-export async function browserClick(selector: string): Promise<void> {
+/**
+ * Click by text label first (AI-friendly), then fall back to CSS selector.
+ * Waits 2 seconds after clicking for the page to settle.
+ */
+export async function browserClick(target: string): Promise<void> {
   const p = await getPage();
-  await p.click(selector, { timeout: 10000 });
+
+  // Try visible text match first — most useful when the AI returns a label
+  try {
+    await p.getByText(target, { exact: false }).first().click({ timeout: 5000 });
+    console.log(`[BROWSER] Clicked by text: "${target}"`);
+  } catch {
+    // Fall back to CSS/role selector
+    console.log(`[BROWSER] Text click failed, trying selector: "${target}"`);
+    await p.click(target, { timeout: 8000 });
+  }
+
+  // Let the page settle after the click
+  await p.waitForTimeout(2000);
 }
 
 /** Returns a base64-encoded JPEG screenshot */
@@ -133,7 +149,6 @@ export async function browserLoginRael(): Promise<string> {
   await p.goto("https://rael.facility19.com", { waitUntil: "domcontentloaded", timeout: 30000 });
   await p.waitForTimeout(1000);
 
-  // Click "Sign in" link/button if we're on the landing page
   const signInBtn = await p.$(
     'a:has-text("Sign in"), button:has-text("Sign in"), a[href*="sign"], a[href*="login"]'
   );
@@ -148,7 +163,6 @@ export async function browserLoginRael(): Promise<string> {
 
   console.log("BROWSER LOGIN: current URL:", p.url());
 
-  // Wait for the email field
   await p.waitForSelector(
     'input[placeholder*="email" i], input[type="email"], input[name="email"]',
     { timeout: 15000 }

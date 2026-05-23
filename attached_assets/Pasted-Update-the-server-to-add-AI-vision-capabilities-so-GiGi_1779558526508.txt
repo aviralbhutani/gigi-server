@@ -1,0 +1,54 @@
+Update the server to add AI vision capabilities so GiGi can see and intelligently navigate web apps during demos.
+1. Install the Anthropic SDK
+npm install @anthropic-ai/sdk
+2. Add a new action to /browser/action called analyze_screen
+When this action is called:
+
+Take a screenshot of the current browser page
+Convert it to base64
+Send it to Claude claude-sonnet-4-20250514 via the Anthropic API using the ANTHROPIC_API_KEY environment variable
+Use this exact prompt:
+
+You are helping an AI sales agent navigate a web app during a live demo. 
+Look at this screenshot and return ONLY a JSON object with no markdown, no backticks, just raw JSON:
+{
+  "page_summary": "what page/screen is this",
+  "visible_features": ["list of main features visible"],
+  "clickable_elements": ["list of buttons, tabs, links visible with their text labels"],
+  "recommended_next_click": "the single most impressive thing to click for a sales demo",
+  "recommended_selector": "the text label or CSS selector to click",
+  "narration": "what the sales agent should say out loud about what is currently on screen"
+}
+
+Return that JSON to the caller
+
+3. Update /tool-call to handle analyze_screen
+When ElevenLabs sends { "type": "browser_action", "action": "analyze_screen" }:
+
+Run analyze_screen
+Return the full JSON response back to ElevenLabs as the tool result
+Also automatically send the screenshot to Recall.ai output media so the client sees the current screen
+
+4. Update /tool-call to handle click with AI assistance
+When ElevenLabs sends { "type": "browser_action", "action": "click", "target": "some text" }:
+
+Find the element by its text label using Playwright's page.getByText() or page.getByRole()
+Click it
+Wait 2 seconds for the page to load
+Automatically take a screenshot and send to Recall.ai output media
+Return success confirmation
+
+5. Add ANTHROPIC_API_KEY to environment variables
+Read from process.env.ANTHROPIC_API_KEY — never hardcode it
+6. Update the auto-stream logic
+After EVERY browser action (login, scroll, click, navigate, analyze), automatically:
+
+Take a screenshot
+Send it to Recall.ai output media using the active bot ID
+So the meeting camera always shows the latest state of the browser
+
+After building tell me:
+
+How to test analyze_screen manually
+Confirm the Anthropic API call is working
+Show me what the JSON response looks like from a test screenshot

@@ -96,6 +96,7 @@ async function buildAll() {
       "wrangler",
       "zeromq",
       "zeromq-prebuilt",
+      "@anthropic-ai/sdk",
       "playwright",
       "playwright-core",
       "chromium-bidi",
