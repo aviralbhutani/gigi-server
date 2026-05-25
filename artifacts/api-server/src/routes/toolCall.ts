@@ -8,8 +8,7 @@ import {
   browserScreenshotRaw,
 } from "../lib/browser";
 import { analyzeScreen } from "../lib/vision";
-import { setOutputMedia, getPublicUrl } from "../lib/recall";
-import { getActiveBotId, setLatestScreenshot, getLatestScreenshot } from "../lib/state";
+import { getActiveBotId, setLatestScreenshot, getLatestScreenshot, setScreenMode } from "../lib/state";
 
 const router: IRouter = Router();
 
@@ -44,10 +43,9 @@ function immediateMessage(action: string, target?: string): string {
 
 async function runBackground(action: string, target?: string): Promise<void> {
   const botId = getActiveBotId();
-  const base = getPublicUrl();
 
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log(`[BG] START action="${action}" target="${target ?? ""}" botId="${botId ?? "NONE"}" base="${base || "(empty)"}"`);
+  console.log(`[BG] START action="${action}" target="${target ?? ""}" botId="${botId ?? "NONE"}"`);
 
   try {
     // 1. Perform the browser action
@@ -57,56 +55,48 @@ async function runBackground(action: string, target?: string): Promise<void> {
         await browserLoginRael();
         console.log("[BG] browserLoginRael() complete ✅");
         break;
+
       case "scroll_down":
         await browserScrollDown();
         break;
+
       case "scroll_up":
         await browserScrollUp();
         break;
+
       case "click":
         if (target) await browserClick(target);
         break;
+
       case "navigate":
         if (target) await browserGoto(target);
         break;
+
       case "show_whiteboard":
-        if (botId) {
-          await setOutputMedia(botId, "https://welaunch.click/?agent=gigi-avi");
-          console.log("[BG] show_whiteboard → Recall ✅");
-        } else {
-          console.log("[BG] show_whiteboard — no active botId, skipping Recall");
-        }
+        // Just flip the state — /screen switches via CSS, no Recall URL change needed
+        setScreenMode("whiteboard");
+        console.log("[BG] show_whiteboard → screenMode=whiteboard ✅ (/screen will hide screenshot, show iframe)");
         return;
+
       case "screenshot":
       case "analyze_screen":
       case "analyze_and_click":
         break; // screenshot taken below
     }
 
-    // 2. Take screenshot and store in memory
+    // 2. Take screenshot, store in memory, flip to browser mode
     console.log("[BG] taking screenshot...");
     const buf = await browserScreenshotRaw();
     setLatestScreenshot(buf);
-    console.log(`[BG] screenshot stored in memory (${buf.length} bytes, ~${Math.round(buf.length / 1024)}KB)`);
-    console.log(`[BG] /screenshot.jpg will serve this buffer; /screen HTML polls it every 1.5s`);
+    setScreenMode("browser");
+    console.log(`[BG] screenshot stored (${buf.length}B ~${Math.round(buf.length / 1024)}KB) → screenMode=browser`);
+    console.log(`[BG] /screen will now show screenshot; /screenshot.jpg serves the buffer`);
 
-    // 3. POST to Recall output_media → /screen  (before Gemini — must not be blocked by analysis errors)
-    if (botId && base) {
-      const screenUrl = `${base}/screen`;
-      console.log(`[BG] POSTing Recall output_media → "${screenUrl}"`);
-      await setOutputMedia(botId, screenUrl);
-      console.log("[BG] Recall output_media updated ✅");
-    } else {
-      console.log(`[BG] ⚠️  skipping Recall update — botId=${botId ?? "null"} base="${base || "empty"}"`);
-      if (!botId) console.log("[BG]   → no activeBotId yet (has webhook fired bot.in_call_recording?)");
-      if (!base) console.log("[BG]   → REPLIT_URL and REPLIT_DOMAINS are both unset");
-    }
-
-    // 4. Gemini analysis (non-blocking — errors here never affect the screen update above)
+    // 3. Gemini analysis (non-blocking — never blocks the screen update)
     if (["analyze_screen", "analyze_and_click", "login"].includes(action)) {
       try {
-        console.log("[BG] running Gemini analysis on screenshot...");
-        const b64 = buf.toString("base64");
+        console.log("[BG] running Gemini analysis...");
+        const b64      = buf.toString("base64");
         const analysis = await analyzeScreen(b64);
         console.log(`[BG] Gemini narration: "${analysis.narration?.slice(0, 100)}"`);
         console.log(`[BG] Gemini recommended_selector: "${analysis.recommended_selector}"`);
@@ -117,36 +107,33 @@ async function runBackground(action: string, target?: string): Promise<void> {
             await browserClick(analysis.recommended_selector);
             const buf2 = await browserScreenshotRaw();
             setLatestScreenshot(buf2);
-            if (botId && base) {
-              await setOutputMedia(botId, `${base}/screen`);
-              console.log("[BG] post-click Recall update ✅");
-            }
-            console.log(`[BG] auto-click + re-screenshot ✅ (${buf2.length} bytes)`);
+            // screenMode stays "browser" — /screen already showing screenshot and will pick up buf2
+            console.log(`[BG] auto-click + re-screenshot ✅ (${buf2.length}B)`);
           } catch (clickErr) {
             console.log(`[BG] auto-click failed (non-fatal): ${clickErr}`);
           }
         }
       } catch (geminiErr) {
-        console.log(`[BG] ⚠️  Gemini failed (non-fatal, screen already updated): ${geminiErr instanceof Error ? geminiErr.message.slice(0, 120) : String(geminiErr)}`);
+        console.log(`[BG] ⚠️  Gemini failed (non-fatal): ${geminiErr instanceof Error ? geminiErr.message.slice(0, 120) : String(geminiErr)}`);
       }
     }
 
   } catch (err) {
     console.error("[BG] ❌ error:", err instanceof Error ? err.message : String(err));
     if (err instanceof Error && err.stack) {
-      console.error("[BG] stack:", err.stack.split("\n").slice(0, 5).join("\n"));
+      console.error("[BG] stack:", err.stack.split("\n").slice(0, 4).join("\n"));
     }
   }
 
   const snap = getLatestScreenshot();
-  console.log(`[BG] END — screenshot in memory: ${snap ? `${snap.length} bytes` : "NONE"}`);
+  console.log(`[BG] END — screenshot in memory: ${snap ? `${snap.length}B` : "NONE"} screenMode=${getLatestScreenshot() ? "browser" : "?"}`);
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
 }
 
-// ── Routes ────────────────────────────────────────────────────────────────────
+// ── Route ─────────────────────────────────────────────────────────────────────
 
 router.post("/tool-call", (req: Request, res: Response) => {
-  const body = req.body as Record<string, unknown>;
+  const body   = req.body as Record<string, unknown>;
   const action = (body.action as string | undefined) ?? "";
   const target = body.target as string | undefined;
 

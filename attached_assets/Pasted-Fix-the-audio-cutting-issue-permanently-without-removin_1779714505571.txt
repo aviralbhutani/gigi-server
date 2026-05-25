@@ -1,0 +1,52 @@
+Fix the audio cutting issue permanently without removing any existing features. The problem is output_media URL switching causes a page reload which drops the ElevenLabs WebSocket.
+The fix: never change output_media URL. The /screen page updates itself.
+1. Update /screen to be a smart self-updating page
+/screen serves an HTML page that:
+
+Starts by showing welaunch.click/?agent=gigi-avi in a full-screen iframe
+Polls GET /screen-state every 1 second
+When /screen-state returns { "mode": "browser" } → hides iframe, shows /screenshot.jpg full screen
+When /screen-state returns { "mode": "whiteboard" } → hides screenshot, shows iframe
+NEVER reloads — just CSS show/hide switching
+
+2. Add GET /screen-state endpoint
+Returns { "mode": "whiteboard" } or { "mode": "browser" }
+3. Add screenMode to server state
+
+Default: "whiteboard"
+Set to "browser" when ANY browser action completes successfully
+Set to "whiteboard" when show_whiteboard is called
+
+4. When bot is created via /send-bot
+Set output_media camera to /screen ONCE and never change it again:
+json{ "camera": { "kind": "webpage", "url": "https://REPLIT_URL/screen" } }
+5. Remove ONLY the PATCH output_media calls from tool-call handler
+Replace them with just updating screenMode. Everything else stays exactly as is.
+6. Keep ALL existing features exactly as they are:
+
+browser_action login ✅ keep
+analyze_and_click ✅ keep
+analyze_screen ✅ keep
+scroll_down, scroll_up, click, navigate ✅ keep
+show_whiteboard ✅ keep
+/screenshot.jpg endpoint ✅ keep
+Gemini vision analysis ✅ keep
+ElevenLabs narration injection ✅ keep
+activeBotId tracking via webhook ✅ keep
+browserBusy flag ✅ keep
+
+7. The complete correct flow:
+
+Bot joins → camera points to /screen → shows whiteboard iframe → GiGi talks normally ✅
+GiGi calls browser_action login → server logs in → sets screenMode = "browser" → /screen switches to showing Rael Maps screenshot ✅
+GiGi calls analyze_and_click → Gemini analyzes → clicks element → new screenshot → /screen updates automatically ✅
+GiGi keeps talking entire time because URL never changes ✅
+GiGi calls show_whiteboard → screenMode = "whiteboard" → /screen switches back to iframe ✅
+
+8. After implementing:
+
+Restart server
+Show me the /screen page HTML
+Test /screen-state returns correctly
+Confirm /send-bot sets camera to /screen on creation
+Confirm no existing routes or features were removed

@@ -1,22 +1,24 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { getLatestScreenshot } from "../lib/state";
+import { getLatestScreenshot, getScreenMode } from "../lib/state";
 import { getPublicUrl } from "../lib/recall";
 
 const router: IRouter = Router();
 
 /**
  * GET /screen
- * HTML page served to Recall as output_media.
- * Embeds a <img> that polls /screenshot.jpg every 1.5s.
- * The image URL is absolute (uses REPLIT_URL / REPLIT_DOMAINS) so Recall
- * can fetch it from outside the container.
+ * Served to Recall as output_media ONCE on bot creation — never changes.
+ * Shows a full-screen iframe (welaunch whiteboard) by default.
+ * Polls /screen-state every 1s; CSS show/hide switches between
+ * the whiteboard iframe and the live screenshot image — no reload, no WebSocket drop.
  */
 router.get("/screen", (_req: Request, res: Response) => {
   const base = getPublicUrl();
-  const imgUrl = base ? `${base}/screenshot.jpg` : "/screenshot.jpg";
+  const screenshotUrl = base ? `${base}/screenshot.jpg` : "/screenshot.jpg";
+  const stateUrl = base ? `${base}/screen-state` : "/screen-state";
   const snap = getLatestScreenshot();
+  const mode = getScreenMode();
 
-  console.log(`[SCREEN] GET /screen — imgUrl="${imgUrl}" snapshot=${snap ? `${snap.length}B` : "NONE"}`);
+  console.log(`[SCREEN] GET /screen — mode=${mode} snap=${snap ? `${snap.length}B` : "NONE"}`);
 
   const html = `<!DOCTYPE html>
 <html>
@@ -26,20 +28,60 @@ router.get("/screen", (_req: Request, res: Response) => {
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { background: #000; width: 100vw; height: 100vh; overflow: hidden; }
-    img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    #wb, #br { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 0.3s; }
+    #wb iframe { width: 100%; height: 100%; border: none; }
+    #br img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .hidden { opacity: 0; pointer-events: none; }
   </style>
 </head>
 <body>
-  <img id="frame" src="${imgUrl}?t=0" alt="live view">
+  <div id="wb">
+    <iframe src="https://welaunch.click/?agent=gigi-avi"
+            allow="autoplay; microphone; camera; display-capture"
+            allowfullscreen></iframe>
+  </div>
+  <div id="br" class="hidden">
+    <img id="frame" src="${screenshotUrl}?t=0" alt="Rael Maps live view">
+  </div>
+
   <script>
-    const img = document.getElementById('frame');
-    const base = '${imgUrl}';
-    let t = 1;
-    setInterval(() => {
+    const wb    = document.getElementById('wb');
+    const br    = document.getElementById('br');
+    const frame = document.getElementById('frame');
+    const SCREENSHOT_URL = '${screenshotUrl}';
+    const STATE_URL      = '${stateUrl}';
+
+    let currentMode = 'whiteboard';
+    let imgTick     = 1;
+
+    // Poll /screen-state every 1s — CSS toggle only, no reload
+    async function pollState() {
+      try {
+        const r = await fetch(STATE_URL, { cache: 'no-store' });
+        const { mode } = await r.json();
+        if (mode !== currentMode) {
+          currentMode = mode;
+          if (mode === 'browser') {
+            wb.classList.add('hidden');
+            br.classList.remove('hidden');
+          } else {
+            br.classList.add('hidden');
+            wb.classList.remove('hidden');
+          }
+        }
+      } catch (_) {}
+    }
+
+    // Refresh screenshot image every 1.5s (only fetches when visible)
+    function refreshImage() {
+      if (currentMode !== 'browser') return;
       const next = new Image();
-      next.onload = () => { img.src = next.src; };
-      next.src = base + '?t=' + (t++);
-    }, 1500);
+      next.onload = () => { frame.src = next.src; };
+      next.src = SCREENSHOT_URL + '?t=' + (imgTick++);
+    }
+
+    setInterval(pollState,     1000);
+    setInterval(refreshImage,  1500);
   </script>
 </body>
 </html>`;
@@ -50,17 +92,28 @@ router.get("/screen", (_req: Request, res: Response) => {
 });
 
 /**
+ * GET /screen-state
+ * Returns { "mode": "whiteboard" | "browser" }
+ * Polled by the /screen page every 1s to switch views without reloading.
+ */
+router.get("/screen-state", (_req: Request, res: Response) => {
+  const mode = getScreenMode();
+  console.log(`[SCREEN] GET /screen-state → mode=${mode}`);
+  res.set("Cache-Control", "no-store");
+  res.json({ mode });
+});
+
+/**
  * GET /screenshot.jpg
- * Returns the latest screenshot as raw JPEG bytes from memory.
- * No disk involved — the buffer is set by runBackground() in toolCall.ts.
+ * Raw JPEG from memory — set by background runner after every browser action.
  */
 router.get("/screenshot.jpg", (req: Request, res: Response) => {
   const buf = getLatestScreenshot();
-  console.log(`[SCREEN] GET /screenshot.jpg — buffer=${buf ? `${buf.length}B` : "NONE"} userAgent="${req.headers["user-agent"]?.slice(0, 60) ?? ""}"`);
+  const ua  = req.headers["user-agent"]?.slice(0, 60) ?? "";
+  console.log(`[SCREEN] GET /screenshot.jpg — buffer=${buf ? `${buf.length}B` : "NONE"} ua="${ua}"`);
 
   if (!buf) {
-    console.log("[SCREEN] ⚠️  no screenshot in memory yet — returning 404");
-    res.status(404).send("No screenshot available yet — trigger a browser action first");
+    res.status(404).send("No screenshot yet — fire a browser_action first");
     return;
   }
 
@@ -72,34 +125,34 @@ router.get("/screenshot.jpg", (req: Request, res: Response) => {
 
 /**
  * GET /debug/screenshot
- * Returns current in-memory screenshot as base64 JSON for debugging.
- * Call this to verify a screenshot was captured after a browser action.
+ * Debug: returns metadata + base64 of the current in-memory screenshot.
  */
 router.get("/debug/screenshot", (_req: Request, res: Response) => {
-  const buf = getLatestScreenshot();
+  const buf  = getLatestScreenshot();
   const base = getPublicUrl();
+  const mode = getScreenMode();
 
-  console.log(`[DEBUG] GET /debug/screenshot — buffer=${buf ? `${buf.length}B` : "NONE"}`);
+  console.log(`[DEBUG] GET /debug/screenshot — buffer=${buf ? `${buf.length}B` : "NONE"} mode=${mode}`);
 
   if (!buf) {
     res.json({
       hasScreenshot: false,
-      bytes: 0,
-      message: "No screenshot in memory. Fire a /tool-call with action=login or screenshot first.",
+      screenMode: mode,
+      message: "No screenshot yet. Fire /tool-call with action=login or screenshot.",
       publicUrl: base || null,
-      screenshotUrl: base ? `${base}/screenshot.jpg` : null,
     });
     return;
   }
 
   res.json({
-    hasScreenshot: true,
-    bytes: buf.length,
-    kb: Math.round(buf.length / 1024),
-    publicUrl: base || null,
-    screenshotUrl: base ? `${base}/screenshot.jpg` : null,
-    base64Preview: buf.toString("base64").slice(0, 100) + "...",
-    base64Full: buf.toString("base64"),
+    hasScreenshot:  true,
+    screenMode:     mode,
+    bytes:          buf.length,
+    kb:             Math.round(buf.length / 1024),
+    publicUrl:      base || null,
+    screenshotUrl:  base ? `${base}/screenshot.jpg` : null,
+    base64Preview:  buf.toString("base64").slice(0, 100) + "...",
+    base64Full:     buf.toString("base64"),
   });
 });
 
