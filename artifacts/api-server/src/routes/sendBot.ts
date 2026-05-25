@@ -3,13 +3,8 @@ import { createBot, removeBot, getPublicUrl } from "../lib/recall";
 
 const router: IRouter = Router();
 
-/**
- * POST /send-bot
- *
- * Sets output_media camera to /screen ONCE — this URL never changes.
- * /screen handles whiteboard ↔ browser switching internally via /screen-state polling.
- * No more output_media PATCH calls anywhere.
- */
+const WHITEBOARD_URL = "https://welaunch.click/?agent=gigi-avi";
+
 router.post("/send-bot", async (req: Request, res: Response) => {
   const { meeting_url, bot_name } = req.body as {
     meeting_url?: string;
@@ -26,21 +21,12 @@ router.post("/send-bot", async (req: Request, res: Response) => {
   }
 
   const name = bot_name ?? "GiGi-Avi";
-  const base = getPublicUrl();
-
-  if (!base) {
-    res.status(500).json({ error: "REPLIT_URL / REPLIT_DOMAINS not set — cannot build /screen URL" });
-    return;
-  }
-
-  const screenUrl = `${base}/screen`;
-  req.log.info({ meeting_url, bot_name: name, screenUrl }, "Sending bot");
-  console.log(`[SEND-BOT] camera will point to: ${screenUrl} (set once, never changed)`);
+  req.log.info({ meeting_url, bot_name: name }, "Sending bot");
 
   try {
-    const data = await createBot(meeting_url, name, screenUrl);
+    const data = await createBot(meeting_url, name, WHITEBOARD_URL);
     console.log(`[SEND-BOT] created botId=${data.id as string}`);
-    req.log.info({ botId: data.id, screenUrl }, "Bot sent");
+    req.log.info({ botId: data.id }, "Bot sent");
     res.json(data);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -73,4 +59,5 @@ router.post("/remove-bot", async (req: Request, res: Response) => {
   }
 });
 
+export { getPublicUrl };
 export default router;

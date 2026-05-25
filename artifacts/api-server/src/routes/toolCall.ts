@@ -8,7 +8,8 @@ import {
   browserScreenshotRaw,
 } from "../lib/browser";
 import { analyzeScreen } from "../lib/vision";
-import { getActiveBotId, setLatestScreenshot, getLatestScreenshot, setScreenMode } from "../lib/state";
+import { setOutputMedia, getPublicUrl } from "../lib/recall";
+import { getActiveBotId, setLatestScreenshot, getLatestScreenshot } from "../lib/state";
 
 const router: IRouter = Router();
 
@@ -40,143 +41,121 @@ function immediateMessage(action: string, target?: string): string {
 }
 
 // ── Background worker — runs after response is already sent ───────────────────
-//
-// KEY RULE: No setOutputMedia calls here. Ever.
-// The /screen URL is set ONCE at bot creation. /screen polls /screen-state
-// to decide what to show. We just flip screenMode and update the screenshot.
 
 async function runBackground(action: string, target?: string): Promise<void> {
   const botId = getActiveBotId();
+  const base = getPublicUrl();
 
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log(`[BG] START action="${action}" target="${target ?? ""}" botId="${botId ?? "NONE"}"`);
+  console.log(`[BG] START action="${action}" target="${target ?? ""}" botId="${botId ?? "NONE"}" base="${base || "(empty)"}"`);
 
   try {
+    // 1. Perform the browser action
     switch (action) {
-
-      case "login": {
+      case "login":
         console.log("[BG] calling browserLoginRael()...");
         await browserLoginRael();
         console.log("[BG] browserLoginRael() complete ✅");
-        // Take screenshot + flip to browser mode
-        const buf = await browserScreenshotRaw();
-        setLatestScreenshot(buf);
-        console.log(`[BG] screenshot stored: ${buf.length}B`);
-        setScreenMode("browser");
-        console.log("[BG] screenMode → browser — /screen will switch automatically");
-        // Gemini analysis (non-fatal)
-        runGeminiAnalysis(buf, action).catch(() => {});
         break;
-      }
-
-      case "show_whiteboard": {
-        setScreenMode("whiteboard");
-        console.log("[BG] screenMode → whiteboard — /screen will switch automatically");
-        break;
-      }
-
       case "scroll_down":
         await browserScrollDown();
-        await takeAndStoreScreenshot();
         break;
-
       case "scroll_up":
         await browserScrollUp();
-        await takeAndStoreScreenshot();
         break;
-
       case "click":
         if (target) await browserClick(target);
-        await takeAndStoreScreenshot();
         break;
-
       case "navigate":
         if (target) await browserGoto(target);
-        await takeAndStoreScreenshot();
         break;
-
+      case "show_whiteboard":
+        if (botId) {
+          await setOutputMedia(botId, "https://welaunch.click/?agent=gigi-avi");
+          console.log("[BG] show_whiteboard → Recall ✅");
+        } else {
+          console.log("[BG] show_whiteboard — no active botId, skipping Recall");
+        }
+        return;
       case "screenshot":
-        await takeAndStoreScreenshot();
-        break;
+      case "analyze_screen":
+      case "analyze_and_click":
+        break; // screenshot taken below
+    }
 
-      case "analyze_screen": {
-        const buf = await takeAndStoreScreenshot();
-        runGeminiAnalysis(buf, action).catch(() => {});
-        break;
+    // 2. Take screenshot and store in memory
+    console.log("[BG] taking screenshot...");
+    const buf = await browserScreenshotRaw();
+    setLatestScreenshot(buf);
+    console.log(`[BG] screenshot stored in memory (${buf.length} bytes, ~${Math.round(buf.length / 1024)}KB)`);
+    console.log(`[BG] /screenshot.jpg will serve this buffer; /screen HTML polls it every 1.5s`);
+
+    // 3. POST to Recall output_media → /screen  (before Gemini — must not be blocked by analysis errors)
+    if (botId && base) {
+      const screenUrl = `${base}/screen`;
+      console.log(`[BG] POSTing Recall output_media → "${screenUrl}"`);
+      await setOutputMedia(botId, screenUrl);
+      console.log("[BG] Recall output_media updated ✅");
+    } else {
+      console.log(`[BG] ⚠️  skipping Recall update — botId=${botId ?? "null"} base="${base || "empty"}"`);
+      if (!botId) console.log("[BG]   → no activeBotId yet (has webhook fired bot.in_call_recording?)");
+      if (!base) console.log("[BG]   → REPLIT_URL and REPLIT_DOMAINS are both unset");
+    }
+
+    // 4. Gemini analysis (non-blocking — errors here never affect the screen update above)
+    if (["analyze_screen", "analyze_and_click", "login"].includes(action)) {
+      try {
+        console.log("[BG] running Gemini analysis on screenshot...");
+        const b64 = buf.toString("base64");
+        const analysis = await analyzeScreen(b64);
+        console.log(`[BG] Gemini narration: "${analysis.narration?.slice(0, 100)}"`);
+        console.log(`[BG] Gemini recommended_selector: "${analysis.recommended_selector}"`);
+
+        if (action === "analyze_and_click" && analysis.recommended_selector) {
+          console.log(`[BG] auto-clicking: "${analysis.recommended_selector}"`);
+          try {
+            await browserClick(analysis.recommended_selector);
+            const buf2 = await browserScreenshotRaw();
+            setLatestScreenshot(buf2);
+            if (botId && base) {
+              await setOutputMedia(botId, `${base}/screen`);
+              console.log("[BG] post-click Recall update ✅");
+            }
+            console.log(`[BG] auto-click + re-screenshot ✅ (${buf2.length} bytes)`);
+          } catch (clickErr) {
+            console.log(`[BG] auto-click failed (non-fatal): ${clickErr}`);
+          }
+        }
+      } catch (geminiErr) {
+        console.log(`[BG] ⚠️  Gemini failed (non-fatal, screen already updated): ${geminiErr instanceof Error ? geminiErr.message.slice(0, 120) : String(geminiErr)}`);
       }
-
-      case "analyze_and_click": {
-        const buf = await takeAndStoreScreenshot();
-        // Gemini → auto-click → re-screenshot (all in background, non-fatal)
-        runGeminiAndClick(buf).catch(() => {});
-        break;
-      }
-
-      default:
-        console.log(`[BG] unknown action="${action}" — no-op`);
     }
 
   } catch (err) {
     console.error("[BG] ❌ error:", err instanceof Error ? err.message : String(err));
     if (err instanceof Error && err.stack) {
-      console.error("[BG] stack:", err.stack.split("\n").slice(0, 4).join("\n"));
+      console.error("[BG] stack:", err.stack.split("\n").slice(0, 5).join("\n"));
     }
   }
 
   const snap = getLatestScreenshot();
-  console.log(`[BG] END — screenshot: ${snap ? `${snap.length}B` : "NONE"} mode=${snap ? "stored" : "empty"}`);
+  console.log(`[BG] END — screenshot in memory: ${snap ? `${snap.length} bytes` : "NONE"}`);
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
 }
 
-async function takeAndStoreScreenshot(): Promise<Buffer> {
-  console.log("[BG] taking screenshot...");
-  const buf = await browserScreenshotRaw();
-  setLatestScreenshot(buf);
-  console.log(`[BG] screenshot stored: ${buf.length}B (~${Math.round(buf.length / 1024)}KB)`);
-  return buf;
-}
-
-async function runGeminiAnalysis(buf: Buffer, action: string): Promise<void> {
-  try {
-    console.log("[BG] running Gemini analysis...");
-    const analysis = await analyzeScreen(buf.toString("base64"));
-    console.log(`[BG] Gemini narration: "${analysis.narration?.slice(0, 100)}"`);
-    console.log(`[BG] Gemini recommended_selector: "${analysis.recommended_selector}"`);
-    void action; // retained for future per-action handling
-  } catch (err) {
-    console.log(`[BG] ⚠️  Gemini failed (non-fatal): ${err instanceof Error ? err.message.slice(0, 100) : String(err)}`);
-  }
-}
-
-async function runGeminiAndClick(buf: Buffer): Promise<void> {
-  try {
-    console.log("[BG] analyze_and_click: running Gemini...");
-    const analysis = await analyzeScreen(buf.toString("base64"));
-    console.log(`[BG] Gemini recommended_selector: "${analysis.recommended_selector}"`);
-    if (analysis.recommended_selector) {
-      console.log(`[BG] auto-clicking: "${analysis.recommended_selector}"`);
-      await browserClick(analysis.recommended_selector);
-      const buf2 = await takeAndStoreScreenshot();
-      console.log(`[BG] post-click screenshot: ${buf2.length}B ✅`);
-    }
-  } catch (err) {
-    console.log(`[BG] ⚠️  analyze_and_click failed (non-fatal): ${err instanceof Error ? err.message.slice(0, 100) : String(err)}`);
-  }
-}
-
-// ── Route ─────────────────────────────────────────────────────────────────────
+// ── Routes ────────────────────────────────────────────────────────────────────
 
 router.post("/tool-call", (req: Request, res: Response) => {
   const body = req.body as Record<string, unknown>;
   const action = (body.action as string | undefined) ?? "";
   const target = body.target as string | undefined;
 
-  console.log(`[TOOL-CALL] ← action="${action}" target="${target ?? ""}"`);
+  console.log(`[TOOL-CALL] ← received action="${action}" target="${target ?? ""}"`);
 
   const message = immediateMessage(action, target);
   res.json({ message });
 
-  console.log(`[TOOL-CALL] → instant: "${message.slice(0, 60)}"`);
+  console.log(`[TOOL-CALL] → responded instantly: "${message.slice(0, 60)}"`);
 
   runBackground(action, target).catch((err: unknown) =>
     console.error("[TOOL-CALL] background uncaught:", String(err))
