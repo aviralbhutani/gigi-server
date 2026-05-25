@@ -22,10 +22,10 @@ export async function analyzeScreen(screenshotBase64: string): Promise<ScreenAna
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("GEMINI_API_KEY not set");
 
-  console.log("[VISION] sending screenshot to gemini-2.0-flash...");
+  console.log("[VISION] sending screenshot to gemini-flash-latest...");
 
   const genAI = new GoogleGenerativeAI(apiKey);
-  const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
+  const model = genAI.getGenerativeModel({ model: "gemini-flash-latest" });
 
   const result = await model.generateContent([
     { inlineData: { mimeType: "image/jpeg", data: screenshotBase64 } },
