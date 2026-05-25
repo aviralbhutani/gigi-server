@@ -1,24 +1,41 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { trackBot, getAllBotIds } from "../lib/activeBots";
+import { setActiveBotId } from "../lib/state";
+import { closeBrowser } from "../lib/browser";
 
 const router: IRouter = Router();
 
-router.post("/webhook", (req: Request, res: Response) => {
-  req.log.info({ body: req.body }, "Recall.ai webhook received");
+const CALL_ACTIVE_EVENTS = new Set([
+  "bot.joining_call",
+  "bot.in_waiting_room",
+  "bot.in_call_not_recording",
+  "bot.in_call_recording",
+]);
 
-  const data = req.body as {
+const CALL_ENDED_EVENTS = new Set([
+  "bot.call_ended",
+  "bot.done",
+]);
+
+router.post("/webhook", async (req: Request, res: Response) => {
+  const body = req.body as {
     event?: string;
     data?: { bot?: { id?: string } };
   };
-  const event = data?.event ?? "";
-  const botId = data?.data?.bot?.id;
 
-  if (botId && !getAllBotIds().includes(botId)) {
-    trackBot(botId);
-    console.log(`[WEBHOOK] auto-tracked botId=${botId} from event=${event}`);
+  const event = body?.event ?? "";
+  const botId = body?.data?.bot?.id ?? null;
+
+  console.log(`[WEBHOOK] event=${event} botId=${botId ?? "none"}`);
+
+  if (botId && CALL_ACTIVE_EVENTS.has(event)) {
+    setActiveBotId(botId);
   }
 
-  console.log(`[WEBHOOK] event=${event} botId=${botId ?? "none"} — GiGi drives all actions via /tool-call`);
+  if (CALL_ENDED_EVENTS.has(event)) {
+    console.log("[WEBHOOK] call ended — clearing activeBotId and closing browser");
+    setActiveBotId(null);
+    closeBrowser().catch((e: unknown) => console.log("[WEBHOOK] closeBrowser error (non-fatal):", String(e)));
+  }
 
   res.json({ received: true });
 });
