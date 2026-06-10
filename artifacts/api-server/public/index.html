@@ -240,6 +240,9 @@
       <div class="input-row">
         <input type="url" id="meetingUrl" placeholder="https://meet.google.com/xxx-xxxx-xxx" autofocus />
       </div>
+      <div class="input-row">
+        <input type="text" id="organizerEmail" placeholder="Organizer email or company domain (e.g. seth@frannexus.com)" />
+      </div>
       <div class="name-row">
         <label>Bot name</label>
         <input type="text" id="botName" value="GiGi" />
@@ -259,10 +262,11 @@
   </main>
 
   <script>
-    const launchBtn  = document.getElementById("launchBtn");
-    const meetingUrl = document.getElementById("meetingUrl");
-    const botName    = document.getElementById("botName");
-    const toast      = document.getElementById("toast");
+    const launchBtn      = document.getElementById("launchBtn");
+    const meetingUrl     = document.getElementById("meetingUrl");
+    const organizerEmail = document.getElementById("organizerEmail");
+    const botName        = document.getElementById("botName");
+    const toast          = document.getElementById("toast");
     const botList    = document.getElementById("botList");
     const refreshBtn = document.getElementById("refreshBtn");
 
@@ -276,10 +280,14 @@
       clearToast();
 
       try {
+        const body = { meeting_url: url, bot_name: botName.value.trim() || "GiGi" };
+        const email = organizerEmail.value.trim();
+        if (email) body.organizer_email = email;
+
         const res  = await fetch("/launch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ meeting_url: url, bot_name: botName.value.trim() || "GiGi" }),
+          body: JSON.stringify(body),
         });
         const data = await res.json();
 
