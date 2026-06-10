@@ -6,9 +6,11 @@ const router: IRouter = Router();
 const WHITEBOARD_URL = "https://welaunch.click/?agent=gigi-avi";
 
 router.post("/send-bot", async (req: Request, res: Response) => {
-  const { meeting_url, bot_name } = req.body as {
+  const { meeting_url, bot_name, invite_domain, organizer_email } = req.body as {
     meeting_url?: string;
     bot_name?: string;
+    invite_domain?: string;      // e.g. "frannexus.com"
+    organizer_email?: string;    // e.g. "seth@frannexus.com" — domain is extracted
   };
 
   if (!meeting_url) {
@@ -20,8 +22,29 @@ router.post("/send-bot", async (req: Request, res: Response) => {
     return;
   }
 
+  // Capture meeting domain from whichever hint is provided
+  let domain: string | null = null;
+  if (invite_domain) {
+    domain = invite_domain.toLowerCase().replace(/^https?:\/\//, "").split("/")[0];
+  } else if (organizer_email) {
+    const m = organizer_email.match(/@([\w.-]+\.[a-z]{2,})/i);
+    if (m) domain = m[1].toLowerCase();
+  }
+
+  if (domain) {
+    const { setMeetingDomain } = await import("../lib/state");
+    setMeetingDomain(domain);
+    // Kick off KB prefetch in background — GiGi is ready before the call starts
+    import("../lib/elevenlabs").then(({ findKBForDomain }) => {
+      findKBForDomain(domain!).then(result => {
+        if (result) console.log(`[SEND-BOT] KB prefetch hit: "${result.docName}"`);
+        else console.log(`[SEND-BOT] KB prefetch miss for "${domain}"`);
+      }).catch(e => console.log(`[SEND-BOT] KB prefetch error: ${String(e)}`));
+    }).catch(() => undefined);
+  }
+
   const name = bot_name ?? "GiGi-Avi";
-  req.log.info({ meeting_url, bot_name: name }, "Sending bot");
+  req.log.info({ meeting_url, bot_name: name, domain }, "Sending bot");
 
   try {
     const data = await createBot(meeting_url, name, WHITEBOARD_URL);

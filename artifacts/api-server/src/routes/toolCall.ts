@@ -8,8 +8,9 @@ import {
   browserScreenshotRaw,
 } from "../lib/browser";
 import { analyzeScreen } from "../lib/vision";
-import { setOutputMedia, getPublicUrl } from "../lib/recall";
-import { getActiveBotId, setLatestScreenshot, getLatestScreenshot } from "../lib/state";
+import { setOutputMedia, getPublicUrl, getBotParticipants } from "../lib/recall";
+import { getActiveBotId, setLatestScreenshot, getLatestScreenshot, getMeetingDomain, getMeetingParticipants, setMeetingDomain } from "../lib/state";
+import { findKBForDomain } from "../lib/elevenlabs";
 
 const router: IRouter = Router();
 
@@ -35,6 +36,8 @@ function immediateMessage(action: string, target?: string): string {
       return "Capturing the current view.";
     case "show_whiteboard":
       return "Switching back to the whiteboard now.";
+    case "check_meeting_context":
+      return "Let me pull up what I know about this meeting — just a moment.";
     default:
       return "On it.";
   }
@@ -143,6 +146,63 @@ async function runBackground(action: string, target?: string): Promise<void> {
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
 }
 
+// ── check_meeting_context — synchronous KB lookup ────────────────────────────
+// This action must run synchronously because the KB result IS GiGi's message.
+
+async function handleMeetingContext(): Promise<string> {
+  // 1. Try domain from state
+  let domain = getMeetingDomain();
+  const participants = getMeetingParticipants();
+
+  console.log(`[MEETING-CTX] domain="${domain ?? "none"}" participants=[${participants.join(", ")}]`);
+
+  // 2. Fallback: fetch live participants from Recall and extract email domain
+  if (!domain) {
+    const botId = getActiveBotId();
+    if (botId) {
+      console.log(`[MEETING-CTX] fetching participants from Recall for botId=${botId}`);
+      const recallParticipants = await getBotParticipants(botId);
+      for (const p of recallParticipants) {
+        if (p.name) participants.push(p.name);
+        if (p.email) {
+          const m = p.email.match(/@([\w.-]+\.[a-z]{2,})/i);
+          if (m) {
+            domain = m[1].toLowerCase();
+            setMeetingDomain(domain);
+            console.log(`[MEETING-CTX] extracted domain="${domain}" from email "${p.email}"`);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // 3. If still no domain, ask ElevenLabs agent to surface it from context
+  if (!domain) {
+    const who = participants.length > 0
+      ? `I can see ${participants.join(", ")} in the call`
+      : "I don't have participant details yet";
+    return `${who}. If you can tell me the company name or domain, I'll pull up everything I know about them from our knowledge base.`;
+  }
+
+  // 4. KB lookup
+  console.log(`[MEETING-CTX] looking up KB for domain="${domain}"`);
+  const result = await findKBForDomain(domain);
+
+  if (!result) {
+    const who = participants.length > 0 ? participants.join(" and ") : domain;
+    return `I don't have a knowledge base entry for ${domain} yet. This meeting is with ${who}. You can add a doc for them in ElevenLabs and I'll pick it up next time.`;
+  }
+
+  // 5. Build a spoken briefing from KB content (first ~600 chars, trimmed to sentence boundary)
+  const raw = result.content.slice(0, 700);
+  const lastPeriod = raw.lastIndexOf(".");
+  const snippet = lastPeriod > 200 ? raw.slice(0, lastPeriod + 1) : raw;
+
+  const who = participants.length > 0 ? `with ${participants.join(" and ")}` : `from ${domain}`;
+  return `You're meeting ${who}. Here's what I know: ${snippet}`;
+}
+
 // ── Routes ────────────────────────────────────────────────────────────────────
 
 router.post("/tool-call", (req: Request, res: Response) => {
@@ -152,6 +212,22 @@ router.post("/tool-call", (req: Request, res: Response) => {
 
   console.log(`[TOOL-CALL] ← received action="${action}" target="${target ?? ""}"`);
 
+  // check_meeting_context is synchronous — KB result is the message GiGi speaks
+  if (action === "check_meeting_context") {
+    handleMeetingContext()
+      .then(message => {
+        res.json({ message });
+        console.log(`[TOOL-CALL] → meeting context: "${message.slice(0, 80)}..."`);
+      })
+      .catch((err: unknown) => {
+        const msg = "I had trouble pulling the meeting context right now — please try again.";
+        res.json({ message: msg });
+        console.error("[TOOL-CALL] handleMeetingContext error:", String(err));
+      });
+    return;
+  }
+
+  // All other actions: respond instantly, run work in background
   const message = immediateMessage(action, target);
   res.json({ message });
 

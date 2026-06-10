@@ -52,6 +52,22 @@ export async function createBot(meetingUrl: string, botName: string, initialUrl:
   return data;
 }
 
+export async function getBotParticipants(botId: string): Promise<Array<{ name: string; email?: string }>> {
+  const r = await fetch(`${RECALL_BASE}/bot/${botId}/`, {
+    headers: { Authorization: `Token ${RECALL_API_KEY}` },
+  });
+  if (!r.ok) {
+    console.log(`[RECALL] getBotParticipants ${r.status} — returning empty`);
+    return [];
+  }
+  const data = await r.json() as {
+    meeting_participants?: Array<{ name?: string; email?: string }>;
+  };
+  const participants = data.meeting_participants ?? [];
+  console.log(`[RECALL] getBotParticipants → ${participants.length} participant(s)`);
+  return participants.map(p => ({ name: p.name ?? "", email: p.email }));
+}
+
 export async function removeBot(botId: string): Promise<void> {
   const r = await fetch(`${RECALL_BASE}/bot/${botId}/leave_call/`, {
     method: "POST",
