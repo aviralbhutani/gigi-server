@@ -1,0 +1,64 @@
+  try {
+      setStartError(null);
+      // iOS Safari/Chrome require getUserMedia AND AudioContext unlock to happen
+      // synchronously from a user gesture — otherwise the mic is denied and
+      // remote audio stays suspended (session "connects" but is silent).
+      const prewarm = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Release the prewarm tracks immediately so the ElevenLabs SDK can
+      // cleanly acquire the mic for the WebRTC sender on iOS.
+      prewarm.getTracks().forEach((t) => t.stop());
+
+      // Unlock WebAudio playback on iOS, then close so we don't conflict
+      // with the AudioContext the ElevenLabs SDK creates internally.
+      try {
+        const AC: typeof AudioContext | undefined =
+          (window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext })
+            .AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AC) {
+          const ctx = new AC();
+          if (ctx.state === "suspended") {
+            await ctx.resume();
+          }
+          ctx.close?.().catch(() => {});
+        }
+      } catch {
+        // ignore — non-fatal
+      }
+
+
+      const params = new URLSearchParams(window.location.search);
+      const clientContext = params.get("client_context") || "none provided";
+      const meetingRemarks = params.get("meeting_remarks") || "none provided";
+      console.log("[DEBUG] parsed from URL:", { clientContext, meetingRemarks });
+      await conversation.startSession({
+        agentId,
+        connectionType: "webrtc",
+        dynamic_variables: {
+          client_context: clientContext,
+          meeting_remarks: meetingRemarks,
+        },
+      } as Parameters<typeof conversation.startSession>[0]);
+    } catch (error) {
+      console.error("Failed to start conversation:", error);
+      const err = error as { name?: string; message?: string };
+      if (err?.name === "NotAllowedError" || err?.name === "SecurityError") {
+        setStartError("Microphone blocked. Enable mic access in Settings and tap again.");
+      } else {
+        setStartError("Couldn't start the session. Please tap to try again.");
+      }
+    } finally {
+      setIsConnecting(false);
+    }
+  }, [agentId, conversation]);
+
+  // Auto-start the conversation as soon as the panel mounts so the user
+  // doesn't need to tap a button. Browsers may still block mic access until
+  // a user gesture — in that case the tap-to-talk fallback remains visible.
+  const autoStartTriedRef = useRef(false);
+  useEffect(() => {
+    if (autoStartTriedRef.current) return;
+    if (conversation.status !== "disconnected") return;
+    autoStartTriedRef.current = true;
+    void startConversation();
+  }, [conversation.status, startConversation]);
