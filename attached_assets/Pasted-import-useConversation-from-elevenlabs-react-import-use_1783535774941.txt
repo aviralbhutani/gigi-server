@@ -1,0 +1,648 @@
+import { useConversation } from "@elevenlabs/react";
+import { useState, useCallback, useRef, useEffect } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Square, Mic } from "lucide-react";
+import type { SceneData } from "@/components/whiteboard/SketchScene";
+
+interface ConsultantPanelProps {
+  onAddScene?: (scene: SceneData) => void;
+  isIntroMode?: boolean;
+  onTransitionToWorkspace?: () => void;
+  agentId: string;
+  agentName: string;
+  onGeneratingChange?: (generating: boolean) => void;
+  onStatusTextChange?: (text: string) => void;
+}
+
+// Track what's already on the whiteboard to avoid near-term repeats in prompt context
+let existingSceneTitles: string[] = [];
+
+const MAX_EXISTING_TITLES_CONTEXT = 6;
+const MAX_RECENT_SIGNATURES = 300;
+const MIN_WORDS_TO_EXTRACT = 5;
+const CHUNK_POLL_MS = 700;
+const MIN_THINKING_VISIBLE_MS = 3200;
+const FIRST_SKETCH_DELAY_MS = 3200;
+
+function normalizeText(value: string) {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function sceneSignature(scene: SceneData): string {
+  if (scene.type === "insight") {
+    return `insight|${normalizeText(scene.title)}|${(scene.bullets || []).map(normalizeText).join("|")}`;
+  }
+
+  const iconSig = (scene.icons || [])
+    .map((icon) => `${icon.id}:${Math.round(icon.x)}:${Math.round(icon.y)}:${icon.scale ?? 1}`)
+    .join(",");
+
+  const labelSig = (scene.labels || [])
+    .map((label) => `${normalizeText(label.text)}:${Math.round(label.x)}:${Math.round(label.y)}`)
+    .join(",");
+
+  const arrowSig = (scene.arrows || [])
+    .map((arrow) => `${Math.round(arrow.x1)}:${Math.round(arrow.y1)}:${Math.round(arrow.x2)}:${Math.round(arrow.y2)}`)
+    .join(",");
+
+  return `sketch|${normalizeText(scene.title)}|${iconSig}|${labelSig}|${arrowSig}`;
+}
+
+function getAdaptiveReleaseDelay(queueSize: number, isSpeaking: boolean): number {
+  if (queueSize > 8) return 160;
+  if (queueSize > 4) return 220;
+  if (isSpeaking) return 320;
+  return 420;
+}
+
+async function extractScenes(text: string, context: string, signal?: AbortSignal): Promise<SceneData[]> {
+  try {
+    const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/generate-diagram`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+        Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
+      },
+      body: JSON.stringify({
+        agentText: text,
+        context,
+        existingElements: existingSceneTitles.slice(-MAX_EXISTING_TITLES_CONTEXT),
+      }),
+      signal,
+    });
+    if (!response.ok) return [];
+    const data = await response.json();
+    const scenes: SceneData[] = data.scenes || [];
+
+    for (const scene of scenes) {
+      existingSceneTitles.push(scene.title);
+    }
+    if (existingSceneTitles.length > 80) {
+      existingSceneTitles = existingSceneTitles.slice(-80);
+    }
+
+    return scenes;
+  } catch {
+    return [];
+  }
+}
+
+export default function ConsultantPanel({
+  onAddScene,
+  isIntroMode = false,
+  onTransitionToWorkspace,
+  agentId,
+  agentName,
+  onGeneratingChange,
+  onStatusTextChange,
+}: ConsultantPanelProps) {
+  const [isConnecting, setIsConnecting] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [statusText, setStatusText] = useState("");
+  const [startError, setStartError] = useState<string | null>(null);
+  const contextRef = useRef("conversation start");
+  const agentMessageCountRef = useRef(0);
+  const hasTriggeredTransitionRef = useRef(false);
+
+  // Propagate generating/status to parent
+  useEffect(() => {
+    onGeneratingChange?.(isGenerating);
+  }, [isGenerating, onGeneratingChange]);
+  useEffect(() => {
+    onStatusTextChange?.(statusText);
+  }, [statusText, onStatusTextChange]);
+
+  // === Speech-synced rendering ===
+  const pendingScenesRef = useRef<SceneData[]>([]);
+  const releaseRunningRef = useRef(false);
+  const isSpeakingRef = useRef(false);
+  const sessionStartTimeRef = useRef<number>(0);
+  const recentSceneSignaturesRef = useRef<Set<string>>(new Set());
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const agentSpeechBufferRef = useRef<string[]>([]);
+  const lastProcessedAgentChunkRef = useRef("");
+  const chunkIntervalCleanupRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const extractionInFlightRef = useRef(0);
+  const generatingCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const generatingStartedAtRef = useRef(0);
+  const hasReleasedFirstSceneRef = useRef(false);
+
+  const conversation = useConversation({
+    onConnect: () => {
+      console.log("Connected to agent");
+      sessionStartTimeRef.current = Date.now();
+      existingSceneTitles = [];
+      recentSceneSignaturesRef.current.clear();
+      agentSpeechBufferRef.current = [];
+      lastProcessedAgentChunkRef.current = "";
+      hasReleasedFirstSceneRef.current = false;
+      abortControllerRef.current = new AbortController();
+    },
+    onDisconnect: () => {
+      console.log("Disconnected from agent");
+      setStatusText("");
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      pendingScenesRef.current = [];
+      agentSpeechBufferRef.current = [];
+      extractionInFlightRef.current = 0;
+      if (chunkIntervalRef.current) {
+        clearInterval(chunkIntervalRef.current);
+        chunkIntervalRef.current = null;
+      }
+      if (generatingCooldownTimerRef.current) {
+        clearTimeout(generatingCooldownTimerRef.current);
+        generatingCooldownTimerRef.current = null;
+      }
+      generatingStartedAtRef.current = 0;
+      hasReleasedFirstSceneRef.current = false;
+      setIsGenerating(false);
+    },
+    onMessage: (message: any) => {
+      const role = message.role;
+      const text =
+        message.message ||
+        message.agent_response_event?.agent_response ||
+        message.user_transcription_event?.user_transcript ||
+        "";
+      if (!text) return;
+
+      if (role === "agent") {
+        const chunk = text.trim();
+        if (!chunk) return;
+
+        setStatusText(chunk.slice(0, 60) + (chunk.length > 60 ? "…" : ""));
+
+        agentMessageCountRef.current += 1;
+        if (agentMessageCountRef.current >= 1 && !hasTriggeredTransitionRef.current) {
+          hasTriggeredTransitionRef.current = true;
+          setTimeout(() => onTransitionToWorkspace?.(), 4000);
+        }
+
+        // Show thinking immediately on ANY agent speech
+        markGeneratingActive();
+        const chunkWords = chunk.split(/\s+/).filter(Boolean).length;
+        if (chunkWords >= MIN_WORDS_TO_EXTRACT * 2) {
+          void processChunk(chunk);
+        } else {
+          agentSpeechBufferRef.current.push(chunk);
+        }
+      } else if (role === "user") {
+        setStatusText(`You: ${text.slice(0, 50)}`);
+      }
+    },
+    onError: (error) => console.error("Agent error:", error),
+  });
+
+  const markGeneratingActive = useCallback(() => {
+    if (generatingCooldownTimerRef.current) {
+      clearTimeout(generatingCooldownTimerRef.current);
+      generatingCooldownTimerRef.current = null;
+    }
+    if (!generatingStartedAtRef.current) {
+      generatingStartedAtRef.current = Date.now();
+    }
+    setIsGenerating(true);
+  }, []);
+
+  const markGeneratingIdleIfSafe = useCallback(() => {
+    if (releaseRunningRef.current || pendingScenesRef.current.length > 0 || extractionInFlightRef.current > 0) {
+      return;
+    }
+
+    const elapsed = Date.now() - generatingStartedAtRef.current;
+    const remaining = Math.max(0, MIN_THINKING_VISIBLE_MS - elapsed);
+
+    if (generatingCooldownTimerRef.current) {
+      clearTimeout(generatingCooldownTimerRef.current);
+    }
+
+    generatingCooldownTimerRef.current = setTimeout(() => {
+      if (releaseRunningRef.current || pendingScenesRef.current.length > 0 || extractionInFlightRef.current > 0) {
+        return;
+      }
+      generatingStartedAtRef.current = 0;
+      setIsGenerating(false);
+    }, remaining);
+  }, []);
+
+  const startReleaseLoop = useCallback(async () => {
+    if (releaseRunningRef.current) return;
+    releaseRunningRef.current = true;
+    markGeneratingActive();
+
+    try {
+      if (!hasReleasedFirstSceneRef.current) {
+        const elapsed = Date.now() - generatingStartedAtRef.current;
+        const firstSketchWait = Math.max(0, FIRST_SKETCH_DELAY_MS - elapsed);
+        if (firstSketchWait > 0) {
+          await new Promise((r) => setTimeout(r, firstSketchWait));
+        }
+      }
+
+      while (pendingScenesRef.current.length > 0) {
+        const scene = pendingScenesRef.current.shift();
+        if (!scene) break;
+
+        console.log("[SKETCH] Releasing scene:", scene.title, "queue left:", pendingScenesRef.current.length);
+        onAddScene?.(scene);
+        hasReleasedFirstSceneRef.current = true;
+
+        if (pendingScenesRef.current.length === 0) break;
+
+        const delay = getAdaptiveReleaseDelay(pendingScenesRef.current.length, isSpeakingRef.current);
+        await new Promise((r) => setTimeout(r, delay));
+      }
+    } finally {
+      releaseRunningRef.current = false;
+      markGeneratingIdleIfSafe();
+
+      if (pendingScenesRef.current.length > 0) {
+        setTimeout(() => {
+          void startReleaseLoop();
+        }, 0);
+      }
+    }
+  }, [markGeneratingActive, markGeneratingIdleIfSafe, onAddScene]);
+
+  // Process agent chunks in real-time as they arrive (not waiting for speech to end)
+  const processChunk = useCallback(
+    (chunk: string) => {
+      if (!chunk) return;
+      const normalizedChunk = normalizeText(chunk);
+      if (normalizedChunk === lastProcessedAgentChunkRef.current) return;
+      lastProcessedAgentChunkRef.current = normalizedChunk;
+
+      const wordCount = chunk.split(/\s+/).filter(Boolean).length;
+      if (wordCount < MIN_WORDS_TO_EXTRACT) {
+        return;
+      }
+
+      extractionInFlightRef.current += 1;
+      markGeneratingActive();
+
+      extractScenes(chunk, chunk, abortControllerRef.current?.signal)
+        .then((scenes) => {
+          if (abortControllerRef.current?.signal.aborted) return;
+          console.log("[DEBUG] extractScenes returned:", scenes.length, "scenes");
+          contextRef.current = `${contextRef.current}\n${chunk}`.slice(-1600);
+
+          for (const scene of scenes) {
+            const signature = sceneSignature(scene);
+            if (recentSceneSignaturesRef.current.has(signature)) continue;
+
+            recentSceneSignaturesRef.current.add(signature);
+            if (recentSceneSignaturesRef.current.size > MAX_RECENT_SIGNATURES) {
+              const oldestSignature = recentSceneSignaturesRef.current.values().next().value as string | undefined;
+              if (oldestSignature) recentSceneSignaturesRef.current.delete(oldestSignature);
+            }
+            pendingScenesRef.current.push(scene);
+          }
+
+          if (pendingScenesRef.current.length > 0) {
+            void startReleaseLoop();
+          }
+        })
+        .catch(console.error)
+        .finally(() => {
+          extractionInFlightRef.current = Math.max(0, extractionInFlightRef.current - 1);
+          markGeneratingIdleIfSafe();
+        });
+    },
+    [markGeneratingActive, markGeneratingIdleIfSafe, startReleaseLoop],
+  );
+
+  // Trigger generation as chunks accumulate during speech (every ~12 words)
+  const chunkIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    const nowSpeaking = conversation.isSpeaking;
+    isSpeakingRef.current = nowSpeaking;
+
+    const isConnected = conversation.status === "connected";
+
+    if (isConnected && !chunkIntervalRef.current) {
+      // Poll frequently while connected so chunks are processed during speech, not after it.
+      chunkIntervalRef.current = setInterval(() => {
+        const buffer = agentSpeechBufferRef.current;
+        if (buffer.length === 0) return;
+
+        const combined = buffer.join(" ").replace(/\s+/g, " ").trim();
+        const wordCount = combined.split(/\s+/).filter(Boolean).length;
+        if (wordCount >= MIN_WORDS_TO_EXTRACT) {
+          agentSpeechBufferRef.current = [];
+          processChunk(combined);
+        }
+      }, CHUNK_POLL_MS);
+    }
+
+    if (!isConnected && chunkIntervalRef.current) {
+      clearInterval(chunkIntervalRef.current);
+      chunkIntervalRef.current = null;
+    }
+
+    if (!nowSpeaking) {
+      const remaining = agentSpeechBufferRef.current.join(" ").replace(/\s+/g, " ").trim();
+      if (remaining.split(/\s+/).filter(Boolean).length >= MIN_WORDS_TO_EXTRACT) {
+        agentSpeechBufferRef.current = [];
+        processChunk(remaining);
+      }
+    }
+  }, [conversation.isSpeaking, conversation.status, processChunk]);
+
+  useEffect(() => {
+    return () => {
+      if (chunkIntervalRef.current) {
+        clearInterval(chunkIntervalRef.current);
+        chunkIntervalRef.current = null;
+      }
+      if (generatingCooldownTimerRef.current) {
+        clearTimeout(generatingCooldownTimerRef.current);
+        generatingCooldownTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const startConversation = useCallback(async () => {
+    setIsConnecting(true);
+    pendingScenesRef.current = [];
+    agentSpeechBufferRef.current = [];
+    agentMessageCountRef.current = 0;
+    hasTriggeredTransitionRef.current = false;
+    existingSceneTitles = [];
+    recentSceneSignaturesRef.current.clear();
+    lastProcessedAgentChunkRef.current = "";
+    extractionInFlightRef.current = 0;
+    generatingStartedAtRef.current = 0;
+    hasReleasedFirstSceneRef.current = false;
+    if (generatingCooldownTimerRef.current) {
+      clearTimeout(generatingCooldownTimerRef.current);
+      generatingCooldownTimerRef.current = null;
+    }
+
+    try {
+      setStartError(null);
+      // iOS Safari/Chrome require getUserMedia AND AudioContext unlock to happen
+      // synchronously from a user gesture — otherwise the mic is denied and
+      // remote audio stays suspended (session "connects" but is silent).
+      const prewarm = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Release the prewarm tracks immediately so the ElevenLabs SDK can
+      // cleanly acquire the mic for the WebRTC sender on iOS.
+      prewarm.getTracks().forEach((t) => t.stop());
+
+      // Unlock WebAudio playback on iOS, then close so we don't conflict
+      // with the AudioContext the ElevenLabs SDK creates internally.
+      try {
+        const AC: typeof AudioContext | undefined =
+          (window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext })
+            .AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AC) {
+          const ctx = new AC();
+          if (ctx.state === "suspended") {
+            await ctx.resume();
+          }
+          ctx.close?.().catch(() => {});
+        }
+      } catch {
+        // ignore — non-fatal
+      }
+
+
+      const params = new URLSearchParams(window.location.search);
+      const clientContext = params.get("client_context") || "none provided";
+      const meetingRemarks = params.get("meeting_remarks") || "none provided";
+      console.log("[DEBUG] parsed from URL:", { clientContext, meetingRemarks });
+      await conversation.startSession({
+        agentId,
+        connectionType: "webrtc",
+        dynamic_variables: {
+          client_context: clientContext,
+          meeting_remarks: meetingRemarks,
+        },
+      } as Parameters<typeof conversation.startSession>[0]);
+    } catch (error) {
+      console.error("Failed to start conversation:", error);
+      const err = error as { name?: string; message?: string };
+      if (err?.name === "NotAllowedError" || err?.name === "SecurityError") {
+        setStartError("Microphone blocked. Enable mic access in Settings and tap again.");
+      } else {
+        setStartError("Couldn't start the session. Please tap to try again.");
+      }
+    } finally {
+      setIsConnecting(false);
+    }
+  }, [agentId, conversation]);
+
+  // Auto-start the conversation as soon as the panel mounts so the user
+  // doesn't need to tap a button. Browsers may still block mic access until
+  // a user gesture — in that case the tap-to-talk fallback remains visible.
+  const autoStartTriedRef = useRef(false);
+  useEffect(() => {
+    if (autoStartTriedRef.current) return;
+    if (conversation.status !== "disconnected") return;
+    autoStartTriedRef.current = true;
+    void startConversation();
+  }, [conversation.status, startConversation]);
+
+  const stopConversation = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    pendingScenesRef.current = [];
+    agentSpeechBufferRef.current = [];
+    extractionInFlightRef.current = 0;
+    if (chunkIntervalRef.current) {
+      clearInterval(chunkIntervalRef.current);
+      chunkIntervalRef.current = null;
+    }
+    if (generatingCooldownTimerRef.current) {
+      clearTimeout(generatingCooldownTimerRef.current);
+      generatingCooldownTimerRef.current = null;
+    }
+    generatingStartedAtRef.current = 0;
+    hasReleasedFirstSceneRef.current = false;
+    setIsGenerating(false);
+    await conversation.endSession();
+  }, [conversation]);
+
+
+  const isConnected = conversation.status === "connected";
+
+  return (
+    <div className="flex flex-col h-full items-center justify-center relative overflow-hidden bg-card">
+      {/* Layered ambient background */}
+      <div className="absolute inset-0 pointer-events-none">
+        <div
+          className="absolute inset-0"
+          style={{
+            background: "linear-gradient(180deg, hsl(var(--card)) 0%, hsl(220 20% 96%) 100%)",
+          }}
+        />
+        <div className="absolute inset-0 flex items-center justify-center">
+          <div
+            className="blob-rotate"
+            style={{
+              width: isIntroMode ? 550 : 380,
+              height: isIntroMode ? 550 : 380,
+              borderRadius: "50%",
+              filter: isIntroMode ? "blur(160px)" : "blur(120px)",
+              background: isConnected
+                ? `radial-gradient(circle, hsl(var(--glow-primary) / 0.18), hsl(260 70% 58% / 0.1), transparent 70%)`
+                : "radial-gradient(circle, hsl(220 16% 82% / 0.3), transparent 70%)",
+              opacity: isConnected ? 1 : 0.4,
+              transition: "all 2s ease",
+            }}
+          />
+        </div>
+        {isConnected && (
+          <div className="absolute inset-0 flex items-center justify-center">
+            <div
+              style={{
+                width: isIntroMode ? 350 : 250,
+                height: isIntroMode ? 350 : 250,
+                borderRadius: "50%",
+                filter: "blur(80px)",
+                background: "radial-gradient(circle, hsl(260 60% 60% / 0.12), transparent 70%)",
+                transform: "translate(40px, -30px)",
+                transition: "all 2s ease",
+              }}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Status label */}
+      <div className="absolute top-0 left-0 right-0 flex items-center justify-center py-6 z-10">
+        <div className="flex items-center gap-3">
+          <div className="relative">
+            <div
+              className="rounded-full"
+              style={{
+                width: 7,
+                height: 7,
+                background: isConnected ? "hsl(var(--glow-success))" : "hsl(var(--muted-foreground) / 0.4)",
+                boxShadow: isConnected ? "0 0 10px hsl(var(--glow-success) / 0.5)" : "none",
+                transition: "background 0.8s ease, box-shadow 0.8s ease",
+              }}
+            />
+            {isConnected && (
+              <div
+                className="absolute inset-0 rounded-full pulse-ring"
+                style={{ background: "hsl(var(--glow-success) / 0.3)" }}
+              />
+            )}
+          </div>
+          <span className="text-[11px] font-semibold tracking-[0.12em] uppercase text-muted-foreground">
+            {isGenerating
+              ? "Sketching\u2026"
+              : isConnected
+                ? `${agentName} \u00b7 Live`
+                : `${agentName} \u00b7 AI Consultant`}
+          </span>
+        </div>
+      </div>
+
+      {/* Central blob */}
+      <div className="relative flex items-center justify-center">
+        <div
+          className="blob-rotate"
+          style={{
+            position: "absolute",
+            width: isIntroMode ? 320 : 220,
+            height: isIntroMode ? 320 : 220,
+            borderRadius: "50%",
+            background: `conic-gradient(from 0deg, hsl(var(--glow-primary) / 0.12), hsl(260 70% 58% / 0.08), hsl(var(--glow-info) / 0.1), hsl(var(--glow-primary) / 0.12))`,
+            opacity: isConnected ? 0.8 : 0,
+            transition: "all 2s ease",
+          }}
+        />
+
+        <div
+          className="blob-morph-always"
+          style={{
+            width: isIntroMode ? 220 : 150,
+            height: isIntroMode ? 220 : 150,
+            background: isConnected
+              ? `radial-gradient(ellipse at 30% 25%, hsl(220 85% 75% / 0.95), hsl(var(--glow-primary) / 0.75) 35%, hsl(260 65% 48% / 0.55) 65%, hsl(220 50% 28% / 0.65))`
+              : "radial-gradient(ellipse at 30% 25%, hsl(220 16% 90%), hsl(220 16% 80%))",
+            boxShadow: isConnected
+              ? `inset -10px -10px 24px hsl(260 70% 28% / 0.4), inset 5px 5px 14px hsl(220 85% 78% / 0.35), 0 0 50px hsl(var(--glow-primary) / 0.2), 0 12px 40px hsl(220 16% 50% / 0.12)`
+              : "inset -5px -5px 14px hsl(220 16% 68% / 0.2), 0 12px 40px hsl(220 16% 50% / 0.06)",
+            opacity: isConnected ? 1 : 0.65,
+            transition: "all 2s ease",
+          }}
+        >
+          <div
+            className="absolute blob-shimmer"
+            style={{
+              top: "10%",
+              left: "15%",
+              width: "42%",
+              height: "38%",
+              borderRadius: "50%",
+              background: "radial-gradient(ellipse, hsl(0 0% 100% / 0.4), transparent 70%)",
+              filter: "blur(5px)",
+            }}
+          />
+          <div
+            className="absolute inset-0 blob-morph-always"
+            style={{
+              background: "linear-gradient(135deg, transparent 35%, hsl(0 0% 100% / 0.12) 50%, transparent 65%)",
+              animationDelay: "-4s",
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Status text removed — kept in state for backend/debug use only */}
+
+      {/* Controls */}
+      <div
+        className={`absolute bottom-0 left-0 right-0 z-10 ${isIntroMode ? "flex items-center justify-center pb-[15vh] px-12" : "px-6 py-7"}`}
+      >
+        {!isConnected ? (
+          <div className={isIntroMode ? "flex flex-col items-center gap-3" : "w-full flex flex-col items-stretch gap-2"}>
+            <motion.button
+              onClick={startConversation}
+              disabled={isConnecting}
+              className={`flex items-center justify-center gap-2.5 rounded-2xl font-semibold tracking-wide transition-all disabled:opacity-40 bg-foreground text-background ${
+                isIntroMode ? "px-12 py-5 text-[15px] rounded-3xl" : "w-full py-4 text-[13px]"
+              }`}
+              style={{
+                boxShadow: isIntroMode
+                  ? "0 8px 40px hsl(222 20% 8% / 0.3), 0 2px 8px hsl(222 20% 8% / 0.15)"
+                  : "0 4px 24px hsl(222 20% 8% / 0.2), 0 1px 4px hsl(222 20% 8% / 0.1)",
+              }}
+              whileHover={{ scale: 1.02, y: -2 }}
+              whileTap={{ scale: 0.97 }}
+            >
+              <Mic className={isIntroMode ? "w-5 h-5" : "w-4 h-4"} />
+              {isConnecting ? "Connecting\u2026" : `Tap to talk to ${agentName}`}
+            </motion.button>
+            {startError && (
+              <span className="text-[11px] text-destructive text-center px-4 max-w-[320px]">
+                {startError}
+              </span>
+            )}
+          </div>
+        ) : (
+
+          <motion.button
+            onClick={stopConversation}
+            className={`flex items-center justify-center gap-2 rounded-2xl font-semibold tracking-wide border-2 border-destructive/20 text-destructive bg-destructive/5 ${
+              isIntroMode ? "px-10 py-4 text-[13px]" : "w-full py-3.5 text-[12px]"
+            }`}
+            style={{
+              boxShadow: "0 2px 12px hsl(0 72% 51% / 0.08)",
+            }}
+            whileHover={{ scale: 1.01 }}
+            whileTap={{ scale: 0.975 }}
+          >
+            <Square className="w-3 h-3" />
+            End Session
+          </motion.button>
+        )}
+      </div>
+    </div>
+  );
+}
