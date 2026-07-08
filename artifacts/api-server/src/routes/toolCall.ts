@@ -9,8 +9,9 @@ import {
 } from "../lib/browser";
 import { analyzeScreen } from "../lib/vision";
 import { setOutputMedia, getPublicUrl, getBotParticipants } from "../lib/recall";
-import { getActiveBotId, setLatestScreenshot, getLatestScreenshot, getMeetingDomain, getMeetingParticipants, setMeetingDomain } from "../lib/state";
+import { getActiveBotId, setLatestScreenshot, getLatestScreenshot, getMeetingDomain, getMeetingParticipants, setMeetingDomain, getMeetingClientContext, getMeetingRemarks } from "../lib/state";
 import { findKBForDomain } from "../lib/elevenlabs";
+import { buildWhiteboardUrl } from "../lib/whiteboard";
 
 const router: IRouter = Router();
 
@@ -74,7 +75,7 @@ async function runBackground(action: string, target?: string): Promise<void> {
         break;
       case "show_whiteboard":
         if (botId) {
-          await setOutputMedia(botId, "https://welaunch.click/?agent=gigi-avi");
+          await setOutputMedia(botId, buildWhiteboardUrl());
           console.log("[BG] show_whiteboard → Recall ✅");
         } else {
           console.log("[BG] show_whiteboard — no active botId, skipping Recall");
@@ -150,6 +151,22 @@ async function runBackground(action: string, target?: string): Promise<void> {
 // This action must run synchronously because the KB result IS GiGi's message.
 
 async function handleMeetingContext(): Promise<string> {
+  // 0. Context supplied at dispatch time — always surface this if present
+  const clientContext = getMeetingClientContext();
+  const meetingRemarks = getMeetingRemarks();
+  const hasClientContext = Boolean(clientContext) && clientContext !== "none provided";
+  const hasRemarks = Boolean(meetingRemarks && meetingRemarks.trim().length > 0);
+
+  const dispatchNotes: string[] = [];
+  if (hasClientContext) dispatchNotes.push(`About the client: ${clientContext}`);
+  if (hasRemarks) dispatchNotes.push(`Notes for this meeting: ${meetingRemarks}`);
+
+  function withDispatchNotes(message: string): string {
+    return dispatchNotes.length > 0 ? `${dispatchNotes.join(" ")} ${message}` : message;
+  }
+
+  console.log(`[MEETING-CTX] client_context="${clientContext || "none"}" meeting_remarks="${meetingRemarks || "none"}"`);
+
   // 1. Try domain from state
   let domain = getMeetingDomain();
   const participants = getMeetingParticipants();
@@ -182,7 +199,7 @@ async function handleMeetingContext(): Promise<string> {
     const who = participants.length > 0
       ? `I can see ${participants.join(", ")} in the call`
       : "I don't have participant details yet";
-    return `${who}. If you can tell me the company name or domain, I'll pull up everything I know about them from our knowledge base.`;
+    return withDispatchNotes(`${who}. If you can tell me the company name or domain, I'll pull up everything I know about them from our knowledge base.`);
   }
 
   // 4. KB lookup
@@ -191,7 +208,7 @@ async function handleMeetingContext(): Promise<string> {
 
   if (!result) {
     const who = participants.length > 0 ? participants.join(" and ") : domain;
-    return `I don't have a knowledge base entry for ${domain} yet. This meeting is with ${who}. You can add a doc for them in ElevenLabs and I'll pick it up next time.`;
+    return withDispatchNotes(`I don't have a knowledge base entry for ${domain} yet. This meeting is with ${who}. You can add a doc for them in ElevenLabs and I'll pick it up next time.`);
   }
 
   // 5. Build a spoken briefing from KB content (first ~600 chars, trimmed to sentence boundary)
@@ -200,7 +217,7 @@ async function handleMeetingContext(): Promise<string> {
   const snippet = lastPeriod > 200 ? raw.slice(0, lastPeriod + 1) : raw;
 
   const who = participants.length > 0 ? `with ${participants.join(" and ")}` : `from ${domain}`;
-  return `You're meeting ${who}. Here's what I know: ${snippet}`;
+  return withDispatchNotes(`You're meeting ${who}. Here's what I know: ${snippet}`);
 }
 
 // ── Routes ────────────────────────────────────────────────────────────────────

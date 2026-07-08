@@ -1,9 +1,8 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { createBot, removeBot, getPublicUrl } from "../lib/recall";
+import { buildWhiteboardUrl } from "../lib/whiteboard";
 
 const router: IRouter = Router();
-
-const WHITEBOARD_URL = "https://welaunch.click/?agent=gigi-avi";
 
 router.post("/send-bot", async (req: Request, res: Response) => {
   const { meeting_url, bot_name, invite_domain, organizer_email, client_context, meeting_remarks } = req.body as {
@@ -58,7 +57,9 @@ router.post("/send-bot", async (req: Request, res: Response) => {
   req.log.info({ meeting_url, bot_name: name, domain }, "Sending bot");
 
   try {
-    const data = await createBot(meeting_url, name, WHITEBOARD_URL);
+    const whiteboardUrl = buildWhiteboardUrl();
+    console.log(`[SEND-BOT] whiteboard URL → ${whiteboardUrl}`);
+    const data = await createBot(meeting_url, name, whiteboardUrl);
     console.log(`[SEND-BOT] created botId=${data.id as string}`);
     req.log.info({ botId: data.id }, "Bot sent");
     res.json(data);
