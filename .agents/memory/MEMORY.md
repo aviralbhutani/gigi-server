@@ -1,0 +1,1 @@
+- [Artifact kind determines deployability](artifact-kind-deployability.md) — `api`-kind artifacts can't be published alone; `kind` is immutable post-creation, so pair with a `web`/`data-app` artifact instead of trying to change it.

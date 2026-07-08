@@ -1,15 +1,23 @@
-# [Project name]
+# GiGi Gateway
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+GiGi is an AI meeting agent gateway: it dispatches ElevenLabs voice agents + Recall.ai bots into meetings, with KB lookup and client-website enrichment, plus a dashboard UI to monitor/launch bots.
 
 ## Run & Operate
 
 - `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
+- `pnpm --filter @workspace/gigi-landing run dev` — run the landing page (served at `/`)
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
 - Required env: `DATABASE_URL` — Postgres connection string
+
+## Routing map
+
+- `/` — `gigi-landing` (web artifact), simple landing page linking to the dashboard
+- `/dashboard` — bot-management dashboard UI, served by `api-server` (moved off bare `/` so the repo has a deployable `web` artifact)
+- `/api/healthz` and `/healthz` — health checks (both mounted; `/api/healthz` is what production health checks use)
+- `/webhook`, `/launch`, `/launch.html`, `/session`, `/bots`, `/agent.html`, `/public` — api-server routes used by Recall/ElevenLabs/Loveable widget integrations
 
 ## Stack
 

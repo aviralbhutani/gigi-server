@@ -33,6 +33,7 @@ app.use(sendBotRouter);   // POST /send-bot, POST /remove-bot
 app.use(toolCallRouter);  // POST /tool-call
 app.use(screenRouter);    // GET /screen, GET /screenshot.jpg
 app.use(healthRouter);    // GET /healthz
+app.use("/api", healthRouter); // GET /api/healthz — matches artifact.toml health check path
 
 // ── Aliases used by the dashboard UI ─────────────────────────────────────────
 // POST /launch → same as /send-bot
@@ -67,8 +68,10 @@ app.delete("/bots/:id", async (req, res) => {
 });
 
 // ── Serve dashboard UI from public/ ──────────────────────────────────────────
+// Note: index is disabled so bare "/" is free for the web frontend artifact;
+// the dashboard now lives at /dashboard.
 const publicDir = path.join(__dirname, "..", "public");
-app.use(express.static(publicDir));
-app.get("/", (_req, res) => res.sendFile(path.join(publicDir, "index.html")));
+app.use(express.static(publicDir, { index: false }));
+app.get("/dashboard", (_req, res) => res.sendFile(path.join(publicDir, "index.html")));
 
 export default app;
