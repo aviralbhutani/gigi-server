@@ -1,0 +1,51 @@
+Update the enrichClientContext helper in the api-server (artifacts/api-server) 
+to use OpenRouter instead of the Gemini (@google/generative-ai) client for 
+summarization. IMPORTANT: change the summarizer ONLY inside this helper. Do NOT 
+remove @google/generative-ai from the project and do NOT touch any other code 
+that uses Gemini (e.g. meeting vision analysis). Enrichment must still fail 
+gracefully and never block dispatch.
+
+Read the key from process.env.OPENROUTER_API_KEY (never hardcode). Use the 
+OpenRouter Chat Completions endpoint for all calls:
+  POST https://openrouter.ai/api/v1/chat/completions
+  Headers: Authorization: Bearer <OPENROUTER_API_KEY>, Content-Type: application/json
+Model: "openai/gpt-4o-mini".
+Read the summary text from data.choices[0].message.content in every case.
+
+Rewrite enrichClientContext(clientUrl):
+1. If clientUrl empty/missing → return "none provided".
+2. Normalize the URL (prepend https:// if no protocol; if it doesn't parse as a 
+   URL, return the raw string).
+3. Try to scrape: fetch the URL with a 10s AbortController timeout and a normal 
+   browser User-Agent header. If the response is ok and content-type is HTML, 
+   read the body, remove <script>/<style> blocks, strip remaining tags, decode 
+   basic HTML entities, collapse whitespace, capture <title> and meta 
+   description, and trim to ~5000 chars.
+4. If step 3 produced solid text (>= 300 chars after cleaning), summarize it 
+   with a PLAIN chat completion — NO tools array, no web search, since we 
+   already have the content. Messages:
+     system: "You summarize company websites for a voice agent that will speak 
+       with them. Be factual and concise."
+     user: "Summarize what this company does in 3-4 sentences — company name, 
+       industry/vertical, main products or services, notable scale or focus. 
+       Content:\n\n<cleaned scraped text>"
+5. If step 3 failed OR the cleaned text is thin (< 300 chars), make a fallback 
+   OpenRouter call WITH web search enabled to look the company up by domain:
+     tools: [{ type: "openrouter:web_search",
+               parameters: { max_results: 5, max_total_results: 10 } }]
+     user: "Search the web and summarize what the company at the domain 
+       '<normalized domain>' does in 3-4 sentences — company name, 
+       industry/vertical, main products/services, notable scale or focus. If 
+       you can't find reliable info, respond exactly: 'Limited public 
+       information available for <domain>'."
+   Note the response may contain multiple choices/annotations; just take 
+   data.choices[0].message.content as the summary.
+6. Wrap the ENTIRE function in try/catch. If both the scrape and the web-search 
+   fallback error out, log it and return the raw normalized URL string as the 
+   final fallback. Never throw, never block dispatch.
+
+Everything else stays identical: await enrichClientContext before initiating 
+the ElevenLabs conversation, pass its return value as the client_context 
+dynamic variable, leave meeting_remarks unchanged, and leave all Recall.ai and 
+meeting-join logic untouched. Keep the optional 1-hour in-memory domain cache 
+if it was added earlier.
