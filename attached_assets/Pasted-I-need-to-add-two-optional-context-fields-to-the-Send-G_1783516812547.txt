@@ -1,0 +1,36 @@
+I need to add two optional context fields to the "Send GiGi to a meeting" 
+dashboard WITHOUT changing or breaking any existing functionality (the meeting 
+URL field, organizer email/domain field, bot name field, and the Send GiGi 
+dispatch flow must all keep working exactly as they do now).
+
+FRONTEND — add two new inputs to the existing form, placed after the organizer 
+email field and before the Bot name row:
+1. A single-line text input labeled "Client domain / URL (optional)" with 
+   placeholder "e.g. https://clientcompany.com". Field name: client_context.
+2. A multi-line textarea labeled "Remarks / context for GiGi (optional)" with 
+   placeholder "Anything GiGi should know before joining — attendees, goals, 
+   topics to focus on…". Field name: meeting_remarks. Give it ~3 rows.
+Match the existing dark styling of the other fields. Both fields are optional 
+and must not block submission if left empty.
+
+SUBMIT HANDLER — include client_context and meeting_remarks in the same request 
+body/payload that already gets sent when "Send GiGi" is clicked. Do not remove 
+or rename any existing fields in that payload.
+
+BACKEND — in the endpoint that handles the dispatch, read the two new fields 
+from the request (default each to an empty string if missing). Then find the 
+point where the ElevenLabs conversation is initiated for the bot (the place 
+that builds conversation_initiation_client_data / the startSession call / the 
+dynamic_variables object). Add both values into the dynamic_variables object:
+   dynamic_variables: {
+     ...existing variables,
+     client_context: client_context || "none provided",
+     meeting_remarks: meeting_remarks || "none provided"
+   }
+Do NOT overwrite or remove any dynamic variables that are already being passed. 
+If no dynamic_variables object exists yet at that point, create one containing 
+only these two keys alongside the existing config.
+
+Do not touch the Recall.ai bot creation logic, the meeting-join logic, or any 
+other behavior. After the change, confirm the existing dispatch still works 
+when the two new fields are left blank.

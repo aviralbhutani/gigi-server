@@ -2,6 +2,8 @@ let activeBotId: string | null = null;
 let latestScreenshot: Buffer | null = null;
 let meetingDomain: string | null = null;
 let meetingParticipants: string[] = [];
+let meetingClientContext: string = "";
+let meetingRemarks: string = "";
 
 export function setActiveBotId(id: string | null): void {
   console.log(`[STATE] activeBotId = ${id ?? "null"}`);
@@ -40,8 +42,28 @@ export function getMeetingParticipants(): string[] {
   return meetingParticipants;
 }
 
+export function setMeetingClientContext(context: string): void {
+  meetingClientContext = context;
+  console.log(`[STATE] meetingClientContext = ${context || "(empty)"}`);
+}
+
+export function getMeetingClientContext(): string {
+  return meetingClientContext;
+}
+
+export function setMeetingRemarks(remarks: string): void {
+  meetingRemarks = remarks;
+  console.log(`[STATE] meetingRemarks = ${remarks || "(empty)"}`);
+}
+
+export function getMeetingRemarks(): string {
+  return meetingRemarks;
+}
+
 export function clearMeetingContext(): void {
   meetingDomain = null;
   meetingParticipants = [];
+  meetingClientContext = "";
+  meetingRemarks = "";
   console.log("[STATE] meeting context cleared");
 }

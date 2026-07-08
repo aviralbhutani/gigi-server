@@ -102,8 +102,17 @@
         setStatus("connecting…", "connecting");
         log("Connecting to ElevenLabs agent…");
 
+        const params = new URLSearchParams(window.location.search);
+        const clientContext  = params.get("client_context")  || "none provided";
+        const meetingRemarks = params.get("meeting_remarks") || "none provided";
+
         await Conversation.startSession({
           agentId: AGENT_ID,
+
+          dynamic_variables: {
+            client_context: clientContext,
+            meeting_remarks: meetingRemarks,
+          },
 
           onConnect() {
             retryCount = 0;

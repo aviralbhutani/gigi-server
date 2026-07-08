@@ -6,11 +6,13 @@ const router: IRouter = Router();
 const WHITEBOARD_URL = "https://welaunch.click/?agent=gigi-avi";
 
 router.post("/send-bot", async (req: Request, res: Response) => {
-  const { meeting_url, bot_name, invite_domain, organizer_email } = req.body as {
+  const { meeting_url, bot_name, invite_domain, organizer_email, client_context, meeting_remarks } = req.body as {
     meeting_url?: string;
     bot_name?: string;
     invite_domain?: string;      // e.g. "frannexus.com"
     organizer_email?: string;    // e.g. "seth@frannexus.com" — domain is extracted
+    client_context?: string;     // e.g. "https://clientcompany.com" — optional freeform context
+    meeting_remarks?: string;    // optional freeform notes for GiGi before joining
   };
 
   if (!meeting_url) {
@@ -29,6 +31,13 @@ router.post("/send-bot", async (req: Request, res: Response) => {
   } else if (organizer_email) {
     const m = organizer_email.match(/@([\w.-]+\.[a-z]{2,})/i);
     if (m) domain = m[1].toLowerCase();
+  }
+
+  // Store optional client context / remarks for GiGi (defaults to empty string if missing)
+  {
+    const { setMeetingClientContext, setMeetingRemarks } = await import("../lib/state");
+    setMeetingClientContext(client_context ?? "");
+    setMeetingRemarks(meeting_remarks ?? "");
   }
 
   if (domain) {

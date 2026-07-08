@@ -104,6 +104,25 @@
     .name-row label { font-size: 0.8rem; color: var(--muted); white-space: nowrap; }
     .name-row input { max-width: 160px; flex: none; }
 
+    .field-label { font-size: 0.8rem; color: var(--muted); margin-bottom: 6px; display: block; }
+
+    textarea {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      font-size: 0.95rem;
+      padding: 12px 16px;
+      outline: none;
+      transition: border-color 0.2s;
+      width: 100%;
+      resize: vertical;
+      font-family: inherit;
+    }
+
+    textarea:focus { border-color: var(--green); }
+    textarea::placeholder { color: var(--muted); }
+
     .btn {
       background: var(--green);
       border: none;
@@ -243,6 +262,14 @@
       <div class="input-row">
         <input type="text" id="organizerEmail" placeholder="Organizer email or company domain (e.g. seth@frannexus.com)" />
       </div>
+      <div>
+        <label class="field-label" for="clientContext">Client domain / URL (optional)</label>
+        <input type="text" id="clientContext" placeholder="e.g. https://clientcompany.com" />
+      </div>
+      <div>
+        <label class="field-label" for="meetingRemarks">Remarks / context for GiGi (optional)</label>
+        <textarea id="meetingRemarks" rows="3" placeholder="Anything GiGi should know before joining — attendees, goals, topics to focus on…"></textarea>
+      </div>
       <div class="name-row">
         <label>Bot name</label>
         <input type="text" id="botName" value="GiGi" />
@@ -265,6 +292,8 @@
     const launchBtn      = document.getElementById("launchBtn");
     const meetingUrl     = document.getElementById("meetingUrl");
     const organizerEmail = document.getElementById("organizerEmail");
+    const clientContext  = document.getElementById("clientContext");
+    const meetingRemarks = document.getElementById("meetingRemarks");
     const botName        = document.getElementById("botName");
     const toast          = document.getElementById("toast");
     const botList    = document.getElementById("botList");
@@ -283,6 +312,8 @@
         const body = { meeting_url: url, bot_name: botName.value.trim() || "GiGi" };
         const email = organizerEmail.value.trim();
         if (email) body.organizer_email = email;
+        body.client_context = clientContext.value.trim();
+        body.meeting_remarks = meetingRemarks.value.trim();
 
         const res  = await fetch("/launch", {
           method: "POST",
@@ -297,6 +328,8 @@
         } else {
           showToast("success", `GiGi is joining the meeting!\nBot ID: ${data.botId}`);
           meetingUrl.value = "";
+          clientContext.value = "";
+          meetingRemarks.value = "";
           setTimeout(loadBots, 2000);
         }
       } catch (e) {
