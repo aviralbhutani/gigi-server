@@ -6,3 +6,9 @@ id = "vPJdfi_rRKta9YDmmWXi0"
 uri = "file://admin.txt"
 type = "text"
 title = "admin.html"
+
+[[outputs]]
+id = "m_o2LkcwN2euDSpmk09f_"
+uri = "file://exports/gigi-project.zip"
+type = "unspecified"
+title = "GiGi Project Source (for GitHub)"
