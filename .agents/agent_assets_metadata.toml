@@ -12,3 +12,9 @@ id = "m_o2LkcwN2euDSpmk09f_"
 uri = "file://exports/gigi-project.zip"
 type = "unspecified"
 title = "GiGi Project Source (for GitHub)"
+
+[[outputs]]
+id = "jFbvGFX-vGfYgyv6R7IM-"
+uri = "file://exports/env-vars-reference.txt"
+type = "text"
+title = "Environment Variables Reference (names only)"

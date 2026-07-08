@@ -1,0 +1,38 @@
+GiGi Project - Environment Variables Reference
+================================================
+This file lists the environment variable NAMES this project relies on.
+Actual secret VALUES are intentionally not included for security reasons.
+
+When setting up this project elsewhere (GitHub Actions, another host, local .env),
+create these variables yourself and fill in the real values from their sources.
+
+Secrets / API keys (sensitive - keep out of source control):
+- ELEVENLABS_API_KEY      # ElevenLabs voice agent API key
+- GEMINI_API_KEY          # Google Gemini API key (used in vision.ts)
+- OPENROUTER_API_KEY      # OpenRouter API key (used in enrich.ts for client-context enrichment)
+- RECALL_API_KEY          # Recall.ai API key (meeting bot dispatch)
+- RAEL_EMAIL              # Login credential (email) for RAEL integration
+- RAEL_PASSWORD           # Login credential (password) for RAEL integration
+- DATABASE_URL            # Postgres connection string (if/when DB is used)
+
+Config / non-secret values:
+- BASE_PATH               # Artifact base path prefix
+- PORT                    # Server port (provided by Replit workflow)
+- NODE_ENV                # "development" | "production"
+- LOG_LEVEL               # Logger verbosity
+- RECALL_BASE             # Recall.ai API base URL
+- REPL_ID                 # Replit-provided, auto-set
+- REPLIT_DOMAINS          # Replit-provided, auto-set
+- REPLIT_URL              # Replit-provided, auto-set
+- PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH  # Replit-provided, auto-set (if Playwright is used)
+
+Notes:
+- REPL_ID, REPLIT_DOMAINS, REPLIT_URL, PORT, PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+  are automatically provided by the Replit environment and do not need to be
+  set manually outside of Replit.
+- To retrieve the actual values while working in Replit, use the Secrets pane
+  in the Replit workspace (padlock icon in the sidebar) — never share these
+  values in plain text files, chat logs, or public repos.
+- If deploying this code outside Replit (e.g. via the GitHub zip), you will
+  need to source these values yourself from ElevenLabs, Google AI Studio,
+  OpenRouter, and Recall.ai dashboards, plus your own RAEL credentials.
