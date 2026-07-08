@@ -1,0 +1,38 @@
+Add client-website enrichment to the GiGi dispatch flow in the api-server 
+(artifacts/api-server). Use plain fetch — do NOT use playwright-core for this; 
+we only have playwright-core (no bundled browser) and a simple text fetch is 
+sufficient for marketing pages. Do NOT break existing behavior: if no URL is 
+given or enrichment fails for any reason, fall back gracefully.
+
+Add an async helper enrichClientContext(clientUrl):
+1. If clientUrl is empty/missing, return "none provided".
+2. Normalize: if no protocol, prepend "https://". If it doesn't parse as a 
+   valid URL, return the raw string unchanged.
+3. fetch the URL with a 10-second AbortController timeout and a normal browser 
+   User-Agent header (some sites reject default fetch agents). Only proceed if 
+   the response is ok and content-type is HTML.
+4. Read the response text. Strip it to readable content: remove <script> and 
+   <style> blocks entirely, strip all remaining HTML tags, decode basic HTML 
+   entities, collapse whitespace. Also try to capture the <title> and the 
+   meta description before stripping. Trim the final text to ~5000 characters.
+5. Summarize with Gemini, REUSING the existing @google/generative-ai client 
+   and model configuration already set up in this project (same API key from 
+   Secrets, same model — do not hardcode a new model name or key). Instruction:
+   "Summarize what this company does in 3-4 sentences for a voice agent that 
+    will speak with them. Include the company name, their industry/vertical, 
+    main products or services, and anything notable about scale or focus. Be 
+    factual and concise. If the content is insufficient, say 'Limited public 
+    information available for [domain].'"
+   Return the summary text.
+6. Wrap the ENTIRE function in try/catch. On any error (timeout, non-HTML, 
+   fetch failure, Gemini error) log it and return the raw normalized URL string 
+   as fallback. Never throw, never block dispatch.
+
+In the GiGi dispatch endpoint: if a client URL was submitted, await 
+enrichClientContext(clientUrl) BEFORE initiating the ElevenLabs conversation, 
+and use its result as the client_context dynamic variable (replacing the raw 
+URL). meeting_remarks stays as-is. All Recall.ai and meeting-join logic stays 
+untouched.
+
+Optional: in-memory Map cache keyed by normalized domain, 1-hour TTL, to skip 
+re-scraping on repeat dispatches.

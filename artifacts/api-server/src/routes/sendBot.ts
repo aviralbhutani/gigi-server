@@ -36,7 +36,9 @@ router.post("/send-bot", async (req: Request, res: Response) => {
   // Store optional client context / remarks for GiGi (defaults to empty string if missing)
   {
     const { setMeetingClientContext, setMeetingRemarks } = await import("../lib/state");
-    setMeetingClientContext(client_context ?? "");
+    const { enrichClientContext } = await import("../lib/enrich");
+    const enrichedContext = await enrichClientContext(client_context);
+    setMeetingClientContext(enrichedContext);
     setMeetingRemarks(meeting_remarks ?? "");
   }
 
